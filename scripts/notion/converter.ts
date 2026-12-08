@@ -407,8 +407,9 @@ function rewriteSyntax(source: string): string {
           const summary = /^([\t ]*)<summary>([^\r\n]*)<\/summary>[\t ]*(?:\r?\n|$)/.exec(container.body);
           if (!summary) fail("Notion toggle requires a single-line summary.");
           const title = rewriteSyntax(summary[2]);
-          const body = rewriteSyntax(dedent(container.body.slice(summary[0].length))).replace(/^(?:[\t ]*\r?\n)+/, "");
-          text = ["<details>", "<summary>", title, "</summary>", "", body, "", "</details>"].join(newline);
+          const body = rewriteSyntax(dedent(container.body.slice(summary[0].length)))
+            .replace(/^(?:[\t ]*\r?\n)+|(?:\r?\n[\t ]*)+$/g, "");
+          text = ["<details>", `<summary>${title}</summary>`, "", body, "", "</details>"].join(newline);
         }
       }
       text = mapLines(text, (line, index) => index > 0 && line ? prefix + line : line);
