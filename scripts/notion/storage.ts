@@ -3,7 +3,7 @@ import { constants, linkSync, lstatSync, renameSync, type BigIntStats } from "no
 import { mkdir, open, readdir, realpath, unlink, type FileHandle } from "node:fs/promises";
 import { extname, join, posix, resolve } from "node:path";
 import { isMap, parseDocument } from "yaml";
-import { isPostId, saveImages } from "./assets.js";
+import { fileStorageError, isPostId, saveImages } from "./assets.js";
 import { NotionError } from "./client.js";
 
 const excludedDirectories = new Set(["node_modules", "scripts", "tests", "assets", "dist", "coverage"]);
@@ -206,23 +206,22 @@ async function outputEntries(root: FileHandle): Promise<string[]> {
     directory = await open(`${descriptorPath(root)}/${outputDirectory}`, directoryFlags);
   } catch (error) {
     if (pathExistsError(error, "ENOENT")) return [];
-    throw new NotionError("Could not open the new post directory safely.");
+    throw fileStorageError("Could not open the new post directory safely", error);
   }
   await using opened = directory;
-  return readdir(descriptorPath(opened));
+  try {
+    // The descriptor must outlive the asynchronous directory read.
+    return await readdir(descriptorPath(opened));
+  } catch (error) {
+    throw fileStorageError("Could not list the new post directory safely", error);
+  }
 }
 
 export async function findNewPostCollisions(repositoryRoot: string, paths: Iterable<string>): Promise<Set<string>> {
   const candidates = [...paths];
   if (!candidates.length) return new Set();
   await using root = await openRoot(resolve(repositoryRoot));
-  let entries: string[];
-  try {
-    entries = await outputEntries(root);
-  } catch {
-    return new Set(candidates);
-  }
-  const occupied = new Set(entries.map(collisionKey));
+  const occupied = new Set((await outputEntries(root)).map(collisionKey));
   const byKey = new Map<string, string>();
   const conflicts = new Set<string>();
   for (const path of candidates) {
@@ -273,6 +272,7 @@ export async function savePost(
 
   const rootPath = resolve(repositoryRoot);
   const output = Buffer.from(content, "utf8");
+  let stage = "open repository root";
   try {
     await using root = await openRoot(rootPath);
     const checkNewCollision = (entries: string[]) => {
@@ -283,13 +283,16 @@ export async function savePost(
     if (!existing) checkNewCollision(await outputEntries(root));
     const parentPath = join(rootPath, ...parts);
     if (!existing) {
+      stage = "save post images";
       const counts = await saveImages(rootPath, postId, images);
       onImagesSaved?.(counts);
+      stage = "create new post directory";
       await mkdir(`${descriptorPath(root)}/${outputDirectory}`).catch((error: unknown) => {
         if (!pathExistsError(error, "EEXIST")) throw error;
       });
     }
 
+    stage = "open post parent directory";
     await using parent = await openPostParent(root, parts);
     const targetPath = `${descriptorPath(parent)}/${name}`;
     const checkParent = async () => {
@@ -300,6 +303,7 @@ export async function savePost(
     await checkParent();
     let mode = 0o666;
     if (existing) {
+      stage = "verify existing post";
       await using file = await open(targetPath, fileFlags);
       const stat = await file.stat({ bigint: true });
       if (!stat.isFile() || fileVersion(stat) !== existing.version) {
@@ -311,6 +315,7 @@ export async function savePost(
         throw new NotionError("Existing post changed after discovery.");
       }
       mode = Number(stat.mode & 0o777n);
+      stage = "save post images";
       const counts = await saveImages(rootPath, postId, images);
       onImagesSaved?.(counts);
       if (current.equals(output)) {
@@ -326,34 +331,42 @@ export async function savePost(
     let createdTemporary = false;
     try {
       {
+        stage = "write temporary post";
         await using file = await open(temporary, "wx", mode);
         createdTemporary = true;
         if (existing) await file.chmod(mode);
         await file.writeFile(output);
         await file.sync();
       }
+      stage = "recheck post destination";
       await checkParent();
       if (existing) {
         const stat = lstatSync(targetPath, { bigint: true });
         if (!stat.isFile() || fileVersion(stat) !== existing.version) {
           throw new NotionError("Existing post changed before publication.");
         }
+        stage = "replace existing post";
         renameSync(temporary, targetPath);
         createdTemporary = false;
         return "UPDATED" as const;
       }
       checkNewCollision(await readdir(descriptorPath(parent)));
       await checkParent();
+      stage = "publish new post";
       linkSync(temporary, targetPath);
       return "CREATED" as const;
     } finally {
-      if (createdTemporary) await unlink(temporary);
+      if (createdTemporary) {
+        await unlink(temporary).catch((error: unknown) => {
+          throw fileStorageError("Could not clean up temporary post", error);
+        });
+      }
     }
   } catch (error) {
     if (error instanceof NotionError) throw error;
-    if (!existing && pathExistsError(error, "EEXIST")) {
-      throw new NotionError("New post filename conflicts with an existing path.");
+    if (stage === "publish new post" && pathExistsError(error, "EEXIST")) {
+      throw fileStorageError("New post filename conflicts with an existing path", error);
     }
-    throw new NotionError("Post file could not be stored safely.");
+    throw fileStorageError("Post file could not be stored safely: " + stage, error);
   }
 }

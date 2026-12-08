@@ -355,6 +355,12 @@ function fdPath(directory: FileHandle, name: string): string {
   return `/proc/self/fd/${directory.fd}/${name}`;
 }
 
+export function fileStorageError(stage: string, error: unknown): NotionError {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  const suffix = typeof code === "string" && /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? " (" + code + ")" : "";
+  return new NotionError(stage + suffix + ".");
+}
+
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
@@ -406,22 +412,27 @@ export async function saveImages(repositoryRoot: string, postId: string, files: 
 
   const directories: FileHandle[] = [];
   const temporary: string[] = [];
+  let stage = "open repository root";
   try {
     const rootPath = resolve(repositoryRoot);
     if (await realpath(rootPath) !== rootPath) throw new NotionError("Unsafe image storage root.");
     const root = await open(rootPath, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     directories.push(root);
     if (await realpath(`/proc/self/fd/${root.fd}`) !== rootPath) throw new NotionError("Unsafe image storage root.");
+    stage = "open assets directory";
     const assets = await openChildDirectory(root, "assets");
     directories.push(assets);
+    stage = "open post image directory";
     const post = await openChildDirectory(assets, postId);
     directories.push(post);
 
     const pending: { path: string; name: string; image: ImageFile }[] = [];
     for (const image of files) {
       const name = `${image.hash}.${image.extension}`;
+      stage = "verify existing image";
       if (await existingMatches(post, name, image)) continue;
       const path = fdPath(post, `.image-${randomUUID()}.tmp`);
+      stage = "write temporary image";
       const handle = await open(path, "wx");
       temporary.push(path);
       try {
@@ -435,6 +446,7 @@ export async function saveImages(repositoryRoot: string, postId: string, files: 
     let created = 0;
     for (const { path, name, image } of pending) {
       try {
+        stage = "publish image";
         await link(path, fdPath(post, name));
         created++;
       } catch (error) {
@@ -444,13 +456,12 @@ export async function saveImages(repositoryRoot: string, postId: string, files: 
     return { created, reused: files.length - created };
   } catch (error) {
     if (error instanceof NotionError) throw error;
-    throw new NotionError("Image files could not be stored safely.");
+    throw fileStorageError("Image files could not be stored safely: " + stage, error);
   } finally {
     try {
       const cleanup = await Promise.allSettled(temporary.map((path) => unlink(path)));
-      if (cleanup.some((result) => result.status === "rejected" && !hasCode(result.reason, "ENOENT"))) {
-        throw new NotionError("Image temporary file could not be cleaned up.");
-      }
+      const failure = cleanup.find((result) => result.status === "rejected" && !hasCode(result.reason, "ENOENT"));
+      if (failure?.status === "rejected") throw fileStorageError("Could not clean up temporary image", failure.reason);
     } finally {
       while (directories.length) await directories.pop()!.close();
     }
