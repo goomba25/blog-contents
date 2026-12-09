@@ -16,6 +16,22 @@ const referenceTags = new Set(["page", "database", "mention-user", "mention-page
 const unsupportedTags = new Set(["columns", "column", "audio", "video", "file", "pdf",
   "table_of_contents", "synced_block", "synced_block_reference", "custom-block", "unknown",
   "mention-date", "equation"]);
+const notionColors = {
+  gray: ["#787774", "#f1f1ef"],
+  brown: ["#976d57", "#f4eeee"],
+  orange: ["#cc782f", "#fbe9d9"],
+  yellow: ["#9d6c13", "#fbf3db"],
+  green: ["#448361", "#edf3ec"],
+  blue: ["#337ea9", "#e7f3f8"],
+  purple: ["#9065b0", "#f6f3f8"],
+  pink: ["#c14c8a", "#f9edf2"],
+  red: ["#d44c47", "#fcebea"],
+};
+const inlineColorStyles = new Map(Object.entries(notionColors).flatMap(([name, [text, background]]) => [
+  [name, JSON.stringify({ color: text })],
+  [name + "_bg", JSON.stringify({ backgroundColor: background, color: "#37352f" })],
+]));
+const allowedInlineStyles = new Set(inlineColorStyles.values());
 
 interface Span {
   start: number;
@@ -141,12 +157,25 @@ function readContainer(source: string, tag: Tag, prefix: string): { body: string
 }
 
 function inlineClosingTag(source: string, tag: Tag): Span {
-  const tokens = new RegExp("</" + tag.name + ">|\x60+", "g");
+  const opening = tag.name === "span" ? "<span(?=[\\s/>])|" : "";
+  const tokens = new RegExp(opening + "</" + tag.name + ">|\x60+", "g");
   const runs = /\x60+/g;
+  let depth = 1;
   tokens.lastIndex = tag.end;
   for (let token = tokens.exec(source); token; token = tokens.exec(source)) {
     if (isEscaped(source, token.index)) continue;
-    if (token[0][0] === "<") return { start: token.index, end: tokens.lastIndex };
+    if (token[0] === "<span") {
+      const nested = readTag(source, token.index);
+      if (nested) {
+        if (!nested.selfClosing) depth++;
+        tokens.lastIndex = nested.end;
+      }
+      continue;
+    }
+    if (token[0][0] === "<") {
+      if (--depth === 0) return { start: token.index, end: tokens.lastIndex };
+      continue;
+    }
     runs.lastIndex = tokens.lastIndex;
     for (let close = runs.exec(source); close; close = runs.exec(source)) {
       if (close[0].length !== token[0].length) continue;
@@ -276,8 +305,32 @@ function readTable(source: string, opening: Tag, newline: string): { text: strin
 function rewriteSyntax(source: string): string {
   const edits: Edit[] = [];
   const protectedSpans: Span[] = [];
-  const tree = markdownParser.parse(source);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const tables = new Map<number, { text: string; end: number }>();
+  let parserSource = source;
+  let tree = markdownParser.parse(parserSource);
+  // CommonMark HTML table blocks run until a blank line, even after </table>.
+  // Mask the table so that following Markdown is classified at its real offsets.
+  while (true) {
+    let mask: Edit | undefined;
+    visit(tree, (node) => {
+      if (mask || node.type !== "html" || !/^<table(?=[\s>])/.test(node.value)) return;
+      const { start } = span(node);
+      if (!/^[\t ]*$/.test(linePrefix(source, start))) return;
+      const tag = readTag(source, start);
+      if (!tag) return;
+      const table = readTable(source, tag, newline);
+      tables.set(start, table);
+      mask = {
+        start,
+        end: table.end,
+        text: source.slice(start, table.end).replace(/[^\r\n]/g, " "),
+      };
+    });
+    if (!mask) break;
+    parserSource = applyEdits(parserSource, [mask]);
+    tree = markdownParser.parse(parserSource);
+  }
   visit(tree, (node) => {
     if (node.type === "definition") protectedSpans.push(span(node));
     if (node.type === "link" && source[span(node).start] === "[") {
@@ -361,6 +414,19 @@ function rewriteSyntax(source: string): string {
         end = close.end;
         text = rewriteSyntax(source.slice(tag.end, close.start));
       }
+    } else if (tag.name === "span" && !tag.selfClosing && !tag.closing) {
+      const options = attributes(tag, ["underline", "color"]);
+      const underline = options.get("underline");
+      const color = options.get("color");
+      const style = color === undefined ? undefined : inlineColorStyles.get(color);
+      if ((underline !== undefined && underline !== "true") || (color !== undefined && !style) || !options.size) {
+        fail("Unsupported Notion inline text formatting.");
+      }
+      const close = inlineClosingTag(source, tag);
+      end = close.end;
+      text = rewriteSyntax(source.slice(tag.end, close.start));
+      if (underline) text = "<u>" + text + "</u>";
+      if (style) text = `<span style={${style}}>${text}</span>`;
     } else if (tag.name === "br" && !tag.closing) {
       attributes(tag, []);
       text = "<br />";
@@ -376,7 +442,7 @@ function rewriteSyntax(source: string): string {
       continue;
     } else if (["callout", "details", "table"].includes(tag.name) && /^[\t ]*$/.test(prefix)) {
       if (tag.name === "table") {
-        ({ text, end } = readTable(source, tag, newline));
+        ({ text, end } = tables.get(start) ?? readTable(source, tag, newline));
         if (!/^[ \t]*(?:\r?\n|$)/.test(source.slice(end))) {
           fail("HTML table must end on its own line.");
         }
@@ -464,11 +530,17 @@ function containsPrivateReference(value: string): boolean {
 function validateMdxNode(node: Nodes): void {
   switch (node.type) {
     case "mdxJsxFlowElement":
-    case "mdxJsxTextElement":
-      if (!["details", "summary", "br"].includes(node.name ?? "") || node.attributes.length) {
+    case "mdxJsxTextElement": {
+      const [attribute] = node.attributes;
+      if (node.name === "span" && node.attributes.length === 1
+        && attribute.type === "mdxJsxAttribute" && attribute.name === "style"
+        && typeof attribute.value === "object" && attribute.value
+        && allowedInlineStyles.has(attribute.value.value)) break;
+      if (!["details", "summary", "br", "u"].includes(node.name ?? "") || node.attributes.length) {
         fail("Unsupported executable or custom MDX markup.");
       }
       break;
+    }
     case "mdxjsEsm":
     case "mdxFlowExpression":
     case "mdxTextExpression":
