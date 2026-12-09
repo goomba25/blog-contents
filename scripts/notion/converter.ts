@@ -331,7 +331,22 @@ function rewriteSyntax(source: string): string {
     parserSource = applyEdits(parserSource, [mask]);
     tree = markdownParser.parse(parserSource);
   }
+  let nestedCode: Edit | undefined;
   visit(tree, (node) => {
+    if (node.type === "text") {
+      const { start, end } = span(node);
+      // Notion can emit *“quoted text”*suffix, whose closing star is literal in CommonMark.
+      const emphasis = /(?<!\*)\*(?![\s*])(?:\\[^\r\n]|[^*\\\r\n])*?(?<=\p{P})\*(?=[\p{L}\p{N}])/gu;
+      for (const match of source.slice(start, end).matchAll(emphasis)) {
+        const opening = start + match.index;
+        if (isEscaped(source, opening) || (opening && !/[\s\p{P}\p{S}]/u.test(source[opening - 1]))) continue;
+        const closing = opening + match[0].length - 1;
+        edits.push(
+          { start: opening, end: opening + 1, text: "<em>" },
+          { start: closing, end: closing + 1, text: "</em>" },
+        );
+      }
+    }
     if (node.type === "definition") protectedSpans.push(span(node));
     if (node.type === "link" && source[span(node).start] === "[") {
       const range = span(node);
@@ -343,6 +358,24 @@ function rewriteSyntax(source: string): string {
       protectedSpans.push(range);
       if (node.type === "code") {
         const fence = /^(?:\x60{3,}|~{3,})[ \t]*/.exec(source.slice(range.start, range.end));
+        const prefix = linePrefix(source, range.start);
+        // Notion indents the fences of a nested code block but emits its body verbatim.
+        if (!nestedCode && fence && /^[ \t]*\t[ \t]*$/.test(prefix)
+          && node.position?.start.line === node.position?.end.line) {
+          const opening = /^(?:\x60{3,}|~{3,})/.exec(fence[0])![0];
+          const bodyStart = source.indexOf("\n", range.start) + 1;
+          if (bodyStart) {
+            const closing = new RegExp(`^([\\t ]*)${opening[0]}{${opening.length},}[ \\t]*(?=\\r?$)`, "gm");
+            closing.lastIndex = bodyStart;
+            const close = closing.exec(source);
+            if (close?.[1] === prefix) {
+              const body = source.slice(bodyStart, close.index);
+              if (/^[^\s]/m.test(body)) {
+                nestedCode = { start: bodyStart, end: close.index, text: mapLines(body, (line) => line ? prefix + line : line) };
+              }
+            }
+          }
+        }
         if (!fence) {
           // MDX disables indented code blocks. Remove only CommonMark's structural indent.
           const prefix = linePrefix(source, range.start).replace(/[^> \t]/g, " ");
@@ -358,6 +391,7 @@ function rewriteSyntax(source: string): string {
       }
     }
   });
+  if (nestedCode) return rewriteSyntax(applyEdits(source, [nestedCode]));
   protectedSpans.sort((left, right) => left.start - right.start);
   let protectedIndex = 0;
   const tokens = /[<{}]/g;
@@ -536,7 +570,7 @@ function validateMdxNode(node: Nodes): void {
         && attribute.type === "mdxJsxAttribute" && attribute.name === "style"
         && typeof attribute.value === "object" && attribute.value
         && allowedInlineStyles.has(attribute.value.value)) break;
-      if (!["details", "summary", "br", "u"].includes(node.name ?? "") || node.attributes.length) {
+      if (!["details", "summary", "br", "u", "em"].includes(node.name ?? "") || node.attributes.length) {
         fail("Unsupported executable or custom MDX markup.");
       }
       break;

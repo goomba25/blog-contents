@@ -1,0 +1,61 @@
+---
+title: "TA Communication"
+excerpt: "TA 통신 정리"
+date: "2026-12-09"
+categories: [optee]
+post_id: "1ae772c6a1521e197582a179f2fbee1b288ed38ee1916882578fa875b3590da7"
+---
+
+TA와 통신하는 방식은 크게 2 가지 입니다.
+1. Client에서 TA로 요청
+2. TA에서 TA로 요청
+GPD_TEE 문서에서 아래와 같이 확인할 수 있습니다.
+![](/assets/1ae772c6a1521e197582a179f2fbee1b288ed38ee1916882578fa875b3590da7/6efaa8533e0ef4fd531a95f7676b21fac4b3983572316e0ed54c13d5d228b3d0.png)
+# **CA → TA**
+`TEEC_InvokeCommand`를 호출하면 `TA_InvokeCommandEntryPoint`가 호출됩니다.
+문서의 <u>표4-8</u>에 따르면 TA 기준 <em>“params\[i\].memref.buffer is a pointer to memory buffer shared by the client.”</em>라고 확인할 수 있습니다. **(= 메모리가 TEE에서 접근이 가능하도록 매핑된다.)**
+또한 CA에서 전달된 데이터를 TA에서 바로 사용하지 않고 내부적으로 Malloc & Memmove하는 이유를 하단에서 확인할 수 있습니다.
+> 💡 *For a Memory Reference Parameter, the buffer may concurrently exist within the client and Trusted Application instance memory spaces. It SHALL therefore be assumed that the client is able to make changes to the content of this buffer asynchronously at any moment. It is a security risk to assume otherwise.*
+> *Any Trusted Application which implements functionality that needs some guarantee that the contents of a buffer are constant SHOULD copy the contents of a shared buffer into Trusted Application instance-owned memory.*
+> **(= 데이터가 언제든 변경될 수 있으니 신뢰할 수 없으므로, 필요하다면 사본을 만들어서 사용해야 한다.)**
+- 보안적 측면에서도 데이터의 주체가 전달한 REE이므로 안전한 영역인 TEE에서 복사해서 쓰는 것이 맞겠죠
+---
+예를 들어 REE의 데이터가 저장된 메모리를 공격 당한다면, TEE에서도 그 변경된 값을 참조하게 되는 불상사가 생깁니다.<br />이러한 Shared Memory 동작으로 인해 `paramType`이 다르더라도 매핑은 가능하다는 얘기가 됩니다.
+- 예시
+```c
+// CA
+paramTypes = TEEC_MEMREF_TEMP_INOUT |
+            TEEC_MEMREF_TEMP_INPUT << 4U |
+            TEEC_MEMREF_TEMP_OUTPUT << 8U;
+// TA
+#define TEE_VALID_PARAMSET \
+        TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_OUTPUT, \
+                        TEE_PARAM_TYPE_MEMREF_INPUT, \
+                        TEE_PARAM_TYPE_MEMREF_OUTPUT, \
+                        TEE_PARAM_TYPE_NONE)
+```
+- CA에서는 0번째 파라미터의 타입이 `INOUT`이고 TA에서는 0번째 파라미터의 타입이 `OUTPUT`이지만,<br />TA에서는 0번째 파라미터의 데이터가 정상적으로 전달됩니다.
+---
+# **TA → TA**
+`TEE_InvokeTACommand`를 호출하면 `TA_InvokeCommandEntryPoint`가 호출됩니다.
+CA와 다르게 TA에서 TA로 통신하는 경우 `paramType`이 다를 경우 데이터를 **정상적으로 전달하지 않습니다.**
+### **이슈**
+타겟 마다 다르겠지만, 특정 보드에서 발생한 문제로 메모리에 잔여 데이터가 남는 현상이 있었습니다.
+```c
+typedef union {
+	struct {
+		void *buffer;
+		size_t size;
+	} memref;
+	struct {
+		uint32_t a;
+		uint32_t b;
+	} value;
+} TEE_Param;
+```
+전달되는 파라미터는 해당 구조체를 사용하는데, memref의 buffer는 비워지는데 size에 잔여 데이터가 그대로 남는 현상이 있었습니다.
+아마 내부적으로 최적화되어 굳이 사용하지 않는 경우 따로 초기화 처리를 하지 않는 것으로 추측됩니다.
+### **해결 방안**
+이러한 문제를 해결하기 위해서는 들어오는 데이터의 타입을 확인하는 절차가 필요하다고 생각합니다.
+![](/assets/1ae772c6a1521e197582a179f2fbee1b288ed38ee1916882578fa875b3590da7/19167158da5c55d075b976b816f1c7329c8008d5a404fc9714d807810c9ebe00.png)
+- `TEE_PARAM_TYPE_GET`을 통해 해당 인덱스의 타입을 체크할 수 있기 때문에 `OUTPUT` 또는 `NONE` 타입일 경우 해당 데이터를 `Malloc/Memmove` 하지 않도록 제한하면 됩니다.
