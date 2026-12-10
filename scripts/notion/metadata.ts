@@ -57,15 +57,11 @@ export function createFrontmatter(
     title: quoted(title),
     excerpt: quoted(excerpt),
     date: quoted(date),
-    category: category === null ? null : quoted(category),
-    // The blog currently reads the categories array for archive routing.
-    categories: category === null ? [] : [category],
+    category,
     tags,
     post_id: quoted(postId),
   }, { version: "1.1" });
-  for (const key of ["categories", "tags"]) {
-    const sequence = document.get(key, true);
-    if (isSeq(sequence)) sequence.flow = true;
-  }
+  const tagSequence = document.get("tags", true);
+  if (isSeq(tagSequence)) tagSequence.flow = true;
   return `---\n${document.toString({ directives: false, flowCollectionPadding: false, lineWidth: 0 })}---\n`;
 }
