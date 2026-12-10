@@ -628,7 +628,47 @@ function removePrivateLinks(source: string): string {
 }
 
 export function convertMarkdown(source: string): string {
-  return removePrivateLinks(rewriteSyntax(source));
+  const markdown = rewriteSyntax(source);
+  const edits: Edit[] = [];
+  const headingSeparators = new Map<number, string>();
+  visit(parseMdx(markdown), (node) => {
+    if (node.type === "heading") {
+      const { start, end } = span(node);
+      if (!/^#{1,6}(?:[ \t]|\r?\n|$)/.test(markdown.slice(start))) return;
+
+      const lineStart = markdown.lastIndexOf("\n", start - 1) + 1;
+      const quotePrefix = /^(?:[ \t]*>)+/.exec(markdown.slice(lineStart, start))?.[0] ?? "";
+      if (lineStart > 0 && linePrefix(markdown, lineStart - 1).replace(/^[ \t>]+/, "").trim()) {
+        const newline = markdown[lineStart - 2] === "\r" ? "\r\n" : "\n";
+        headingSeparators.set(lineStart, quotePrefix + newline);
+      }
+
+      const following = /^\r?\n([^\n]*)/.exec(markdown.slice(end));
+      if (following?.[1].replace(/^[ \t>]+/, "").trim()) {
+        const newline = following[0].startsWith("\r\n") ? "\r\n" : "\n";
+        headingSeparators.set(end + newline.length, quotePrefix + newline);
+      }
+      return;
+    }
+    if (node.type !== "paragraph") return;
+    const { start, end } = span(node);
+    const inlineSpans = node.children.filter((child) => child.type !== "text").map(span);
+    let inlineIndex = 0;
+    // Notion v1 uses physical lines for blocks and <br> for in-block line breaks.
+    for (const match of markdown.slice(start, end).matchAll(/\r?\n/g)) {
+      const offset = start + match.index;
+      while (inlineSpans[inlineIndex]?.end <= offset) inlineIndex++;
+      if (inlineSpans[inlineIndex]?.start <= offset) continue;
+
+      const nextLine = offset + match[0].length;
+      const quotePrefix = /^(?:[ \t]*>)+/.exec(markdown.slice(nextLine, end))?.[0] ?? "";
+      edits.push({ start: nextLine, end: nextLine, text: quotePrefix + match[0] });
+    }
+  });
+  for (const [offset, text] of headingSeparators) {
+    edits.push({ start: offset, end: offset, text });
+  }
+  return removePrivateLinks(applyEdits(markdown, edits));
 }
 
 export function planImageRewrites(source: string) {

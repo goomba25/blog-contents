@@ -8,10 +8,15 @@ post_id: "a6aee6c3ce2185f3b3507817c7df5c0af21716559c08f3f21631e1603f026ab3"
 ---
 
 Trusted Application에 대해 간략하게 정리했습니다.
+
 # TA Lifecycle
+
 OP-TEE의 TA는 GP 표준에 따라 인스턴스의 생성부터 소멸까지의 생명 주기를 가집니다.
+
 ![](/assets/a6aee6c3ce2185f3b3507817c7df5c0af21716559c08f3f21631e1603f026ab3/e960075d53adda377d89538dd60411805866737d1b35fa5c4a4570bc8ba4e5ec.png)
+
 ### TA Entry Point
+
 CA 또는 TA에서 접근 요청 시 호출되는 함수입니다.
 
 | Function | Description | Call |
@@ -23,6 +28,7 @@ CA 또는 TA에서 접근 요청 시 호출되는 함수입니다.
 | TA_DestroyEntryPoint | 인스턴스 공통 자원 해제 | 인스턴스 소멸 시점 |
 
 ### CA - TA 호출
+
 Client TEE API 호출 시 TEE Core API 가 호출되는 구조를 가집니다.
 
 | CA Function | TA Function |
@@ -36,7 +42,9 @@ Client TEE API 호출 시 TEE Core API 가 호출되는 구조를 가집니다.
 | TEEC_FinalizeContext | 직접 대응 없음 (REE의 TEE Context 관리) |
 
 - `TEEC_InitializeContext`와 `TEEC_FinalizeContext`는 TA의 생성 및 소멸과 직접적인 관련은 없습니다.
+
 ### 생명 주기 속성
+
 TA의 생명 주기의 방식은 `user_ta_header_defines.h` 의 `TA_FLAGS`에 따라 다릅니다.
 
 | Flag | 설명 |
@@ -46,17 +54,25 @@ TA의 생명 주기의 방식은 `user_ta_header_defines.h` 의 `TA_FLAGS`에 �
 | `TA_FLAG_INSTANCE_KEEP_ALIVE` | 모든 Session이 종료되어도 TA Instance를 유지 |
 
 - 여기서 Multi session과 Keep Alive 속성은 Single Instance가 설정되어야 의미가 있습니다.
+
 ### Instance 정리
+
 Multi Instance 형태는 Sesssion마다 개별적인 Instance를 생성합니다.
 - Session 종료 시 Instance도 소멸합니다.
+
 ![](/assets/a6aee6c3ce2185f3b3507817c7df5c0af21716559c08f3f21631e1603f026ab3/2ce3437695692d65d4f5be6fe398855e3e8c277914f42514782b2db4849ebefa.png)
+
 Single Instance 및 Multi Session을 사용하면 여러 Session이 하나의 Instance를 공유합니다.
 - 연결된 Session이 모두 종료되면 Instance가 소멸합니다.
 - 여기서 Keep Alive가 설정되었다면 Instance가 계속 유지됩니다.
+
 ![](/assets/a6aee6c3ce2185f3b3507817c7df5c0af21716559c08f3f21631e1603f026ab3/edf78618d0f45c14c936edef5b4713a401fbc813c99f60eeb598ffe8e5cd1242.png)
 ---
+
 # TA Request
+
 TA는 기본적으로 Singletone으로 구성되어, 한 번에 하나의 요청을 처리할 수 있습니다.
+
 Client를 기준으로 `TEEC_InvokeCommand`로 TA에 요청하면, `TA_InvokeCommandEntryPoint`에서 요청을 처리합니다.
 ```c
 // Client
@@ -71,12 +87,16 @@ TEE_Result TA_InvokeCommandEntryPoint(void *sessionContext,
 																			uint32_t paramTypes,
 																			TEE_Param params[4]);
 ```
+
 # 저장 기능 구조
+
 TA는 개별적으로 하나의 저장 공간(Secure Storage)을 가집니다.
+
 그리고 두 가지 속성의 저장소에 저장할 수 있습니다. (`REE`, `RPMB` )
 - `RPMB` 파일시스템은 MAC 등을 사용하여 검증하기 때문에 `REE` 보다 속도가 느리고, 용량이 작습니다.
 - 설정 옵션에서 `CFG_REE_FS=y` 설정 시 `REE` 파일 시스템을 사용할 수 있고,<br />`CFG_RPMB_FS=y` 설정 시 `RPMB` 파일시스템을 사용할 수 있습니다.
 - 파일시스템을 직접 지정할 수 있는데, `TEE_STORAGE_PRIVATE_REE`로 설정할 경우 `REE` 파일시스템을 사용하며, `TEE_STORAGE_PRIVATE_RPMB`로 설정할 경우 `RPMB` 파일시스템을 사용합니다.
+
 내부적으로 TEE_STORAGE_PRIVATE는 설정에 따라 기본값이 달라질 수 있습니다.
 ```c
 /* SPDX-License-Identifier: BSD-2-Clause *//*
@@ -111,26 +131,34 @@ tee_svc_storage_file_ops(uint32_t storage_id)
 	}
 }
 ```
+
 ## Secure Object
+
 저장소에 저장되는 데이터를 Handle을 사용하여 관리합니다.
 ```c
 /* handle 구조체 */
 typedef struct __TEE_ObjectHandle* TEE_ObjectHandle;
 ```
 이러한 Handle은 2 가지 형태로 사용할 수 있습니다.
+
 ### Persistent Object
+
 영구적으로 저장되는 데이터의 단위로, 최대 `TEE_OBJECT_ID_MAX_LEN(64)` 바이트의 ID로 식별됩니다.
 - 파일처럼 Chunk 단위로 `Read/Write` 가 가능한 데이터 스트림을 가지고 있습니다.
 - 생성 시점에 반드시 초기화되며, `TEE_CreatePersistentObject/TEE_OpenPersistentObject` 호출로 관리합니다.
 - 데이터의 손상이나 저장소 장애 발생 시 `TEE_ERROR_CORRUPT_OBJECT[_2]/TEE_ERROR_STORAGE_NOT_AVAILABLE[_2]` 오류를 반환하며 삭제합니다.
 - 내부적으로 트랜잭션 속성을 가집니다.
+
 ### Transient Object
+
 TA Instance의 휘발성 메모리에 존재하는 일시적인 데이터 단위입니다.
 - Persistent Object와는 다르게 식별자 없이 Handle로만 조작할 수 있습니다.
 - 데이터 스트림은 지원하지 않고, 키 생성이나 파생 등의 작업에 사용됩니다.
 - `TEE_AllocateTransientObject` 호출로 생성하고 `TEE_PopulateTransientObject`로 초기화되며, `TEE_FreeTransientObject`로 삭제합니다.
 - 특징적으로 `TEE_CloseObject`의 호출 및 TA 종료 시 자동으로 메모리에서 삭제됩니다.
+
 # Crypto Operation Handle
+
 저장 기능과는 별개로, 암호화 연산 수행을 위한 Handle입니다.
 ```c
 /* operation handle 구조체 */

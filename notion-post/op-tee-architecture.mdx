@@ -11,12 +11,17 @@ OP-TEE는 Open Portable Trusted Execution Environment의 약자입니다.
 - ARM TrustZone 기술을 기반으로 일반 실행 환경과 신뢰 실행 환경으로 구성됩니다.
 - 일반 영역이 침해 되더라도 민감 데이터와 보안 연산을 보호할 수 있도록 설계되었습니다.
 - 내부적으로 Global Platform(GP) API 사양을 지원합니다.
+
 ## ARM TrustZone
+
 하나의 물리 프로세스를 가상 환경인 Normal World와 리눅스 커널로부터 분리된 Secure World로 구성하는 기술입니다.
+
 환경적 개념으로는 REE와 TEE로 나눌 수 있습니다.
 - REE(Rich Execution Environment) : Linux, Android 등 일반 운영체제
 - TEE(Trusted Execution Environment) : 보안 어플리케이션 실행 환경
+
 ### TEE
+
 TEE는 기본적으로 5 가지의 요구 사항을 만족합니다.
 
 | **요구 사항** | **설명** |
@@ -28,7 +33,9 @@ TEE는 기본적으로 5 가지의 요구 사항을 만족합니다.
 | Secure Debug | 디버그 포트 접근 제어 |
 
 ## 전체 구조
+
 ![](/assets/3f89c30bd11cae8ec3aea7de19ecad1be35a41603f5666e322899ca97c264193/23f80286a5cd5647aa9ed0fa45fc27b5ceb8a4ec22dfb5e6c2ff968eaf088844.png)
+
 ### Normal World
 
 | Component | Description |
@@ -47,24 +54,35 @@ TEE는 기본적으로 5 가지의 요구 사항을 만족합니다.
 | Secure Kernel | TEE의 자원 및 보안 서비스 관리 |
 
 ---
+
 ## API 구분
+
 ### Client API
+
 REE 에서 TEE 로 통신하기 위한 API 입니다.
+
 `TEEC_` prefix가 붙어 있습니다.
 - `TEEC_InitializeContext`
 - `TEEC_OpenSession`
 - `TEEC_InvokeCommand`
 - …
+
 ### Internal Core API
+
 TA 에서 코어 기능을 사용하기 위한 API 입니다.
+
 `TEE_` prefix가 붙어 있습니다.
 - `TEE_OpenTASession`
 - `TEE_AllocateOperation`
 - …
 ---
+
 ## XTest
+
 OP-TEE는 환경의 정상 동작 여부를 확인할 수 있는 `xtest`를 제공합니다.
+
 개별적으로 실행해서 원하는 테스트만 수행할 수 있습니다.
+
 ## 관련 레포 구성
 
 | Name | Description |
