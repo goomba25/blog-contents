@@ -56,7 +56,7 @@ test("first save and rerun work in independent, _posts and nested Git roots", as
         const asset = "assets/" + pictureId + "/" + hash + ".gif";
         const files = [{ data, hash, extension: "gif" }];
         const content = (title, id, body) => createFrontmatter({
-          title, excerpt: "", date: "2026-01-01", categories: [],
+          title, excerpt: "", date: "2026-01-01", category: null, tags: [],
         }, id) + "\\n" + body;
         const plainBody = content("Plain", plainId, "Body");
         const pictureBody = content("Picture", pictureId, "![Picture](/" + asset + ")");

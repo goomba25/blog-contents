@@ -25,6 +25,7 @@ export function readNotionConfig(env = process.env): NotionConfig {
 type PageProperty =
   | { type: "title" | "rich_text"; text: string }
   | { type: "date"; start: string | null; end: string | null; timeZone: string | null }
+  | { type: "select"; name: string | null }
   | { type: "multi_select"; names: string[] }
   | { type: "other" };
 
@@ -34,7 +35,8 @@ export interface NotionPage {
   createdTime: string;
   lastEditedTime: string;
   title: string;
-  categories: string[];
+  category: string | null;
+  tags: string[];
 }
 
 type PageResult = { page: NotionPage } | { error: NotionError; pageId?: string };
@@ -94,6 +96,12 @@ function readProperty(value: unknown): PageProperty {
         throw invalidResponse("date property");
       }
       return { type: "date", start: data.start, end: data.end ?? null, timeZone: data.time_zone ?? null };
+    case "select":
+      if (data === null) return { type: "select", name: null };
+      if (!isRecord(data) || typeof data.name !== "string") {
+        throw invalidResponse("select property");
+      }
+      return { type: "select", name: data.name };
     case "multi_select":
       if (!Array.isArray(data)) throw invalidResponse("multi-select property");
       return {
@@ -125,9 +133,12 @@ function readPage(value: unknown): NotionPage {
     .map(([name, property]) => [name, readProperty(property)]));
   const title = Object.values(properties).find((property) => property.type === "title");
   if (title?.type !== "title") throw invalidResponse("page title");
-  const categories = properties.categories;
-  if (categories !== undefined && categories.type !== "multi_select") {
-    throw invalidResponse("categories property");
+  const { category, tags } = properties;
+  if (category !== undefined && category.type !== "select") {
+    throw invalidResponse("category property");
+  }
+  if (tags !== undefined && tags.type !== "multi_select") {
+    throw invalidResponse("tags property");
   }
   return {
     id: value.id,
@@ -135,7 +146,8 @@ function readPage(value: unknown): NotionPage {
     lastEditedTime: value.last_edited_time,
     properties,
     title: title.text,
-    categories: categories?.names ?? [],
+    category: category?.name ?? null,
+    tags: tags?.names ?? [],
   };
 }
 

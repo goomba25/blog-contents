@@ -6,7 +6,8 @@ export interface PostMetadata {
   title: string;
   excerpt: string;
   date: string;
-  categories: string[];
+  category: string | null;
+  tags: string[];
 }
 
 export function extractMetadata(page: NotionPage): PostMetadata {
@@ -36,7 +37,8 @@ export function extractMetadata(page: NotionPage): PostMetadata {
     title: page.title,
     excerpt: excerpt?.text ?? "",
     date: date.start,
-    categories: [...page.categories],
+    category: page.category,
+    tags: [...page.tags],
   };
 }
 
@@ -47,7 +49,7 @@ function quoted(value: string): Scalar<string> {
 }
 
 export function createFrontmatter(
-  { title, excerpt, date, categories }: PostMetadata,
+  { title, excerpt, date, category, tags }: PostMetadata,
   postId: string,
 ): string {
   if (!isPostId(postId)) throw new NotionError("Invalid Frontmatter post_id.");
@@ -55,10 +57,15 @@ export function createFrontmatter(
     title: quoted(title),
     excerpt: quoted(excerpt),
     date: quoted(date),
-    categories,
+    category: category === null ? null : quoted(category),
+    // The blog currently reads the categories array for archive routing.
+    categories: category === null ? [] : [category],
+    tags,
     post_id: quoted(postId),
   }, { version: "1.1" });
-  const categorySequence = document.get("categories", true);
-  if (isSeq(categorySequence)) categorySequence.flow = true;
+  for (const key of ["categories", "tags"]) {
+    const sequence = document.get(key, true);
+    if (isSeq(sequence)) sequence.flow = true;
+  }
   return `---\n${document.toString({ directives: false, flowCollectionPadding: false, lineWidth: 0 })}---\n`;
 }
