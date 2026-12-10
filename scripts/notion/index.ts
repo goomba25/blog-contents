@@ -84,7 +84,7 @@ async function main(): Promise<number> {
       const { markdown } = await client.retrievePageMarkdown(page.id);
       const metadata = extractMetadata(page);
       const secrets = [config.token, config.dataSourceId, page.id];
-      for (const value of [metadata.title, metadata.excerpt, ...metadata.categories]) {
+      for (const value of [metadata.title, metadata.excerpt, metadata.category ?? "", ...metadata.tags]) {
         assertPublishableText(value, secrets);
       }
       const frontmatter = createFrontmatter(metadata, postId);
