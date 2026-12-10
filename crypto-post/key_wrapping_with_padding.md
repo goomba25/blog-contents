@@ -1,8 +1,9 @@
 ---
-title: "[블록 암호화] KWP 알고리즘"
+title: "KWP 알고리즘"
 excerpt: "Key Wrapping with Padding Algorithm"
 date: "2026-01-17"
-categories: [crypto]
+category: crypto
+tags: [cryptography, Key Wrapping]
 ---
 
 `KWP` 알고리즘은 KW의 단점을 보완한 알고리즘 모드입니다.

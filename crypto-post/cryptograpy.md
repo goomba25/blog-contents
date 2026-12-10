@@ -1,8 +1,9 @@
 ---
-title: "[암호 기술] 암호 기술에 대한 이해"
+title: "암호 기술에 대한 이해"
 excerpt: "Basic knowledge of cryptograpy."
 date: "2025-11-15"
-categories: [crypto]
+category: crypto
+tags: [cryptography]
 ---
 
 암호화 기술에 대해 간략하게 정리합니다.

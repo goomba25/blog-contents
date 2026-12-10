@@ -1,8 +1,9 @@
 ---
-title: "[블록 암호화] KW 알고리즘"
+title: "KW 알고리즘"
 excerpt: "Key Wrapping Algorithm"
 date: "2026-01-17"
-categories: [crypto]
+category: crypto
+tags: [cryptography, Key Wrapping]
 ---
 
 `KW`는 일반 데이터를 암호화하는 알고리즘과는 다르게  

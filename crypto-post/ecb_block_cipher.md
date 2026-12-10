@@ -1,8 +1,9 @@
 ---
-title: "[블록 암호화] 블록 암호화 - ECB 모드"
+title: "블록 암호화 - ECB 모드"
 excerpt: "Block Cipher - ECB"
 date: "2025-11-25"
-categories: [crypto]
+category: crypto
+tags: [cryptography, Block Cipher]
 ---
 
 블록 암호화는 평문을 일정한 크기의 블록으로 나누어 동일한 키로 암호화하는 방식입니다.  

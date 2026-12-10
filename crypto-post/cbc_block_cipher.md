@@ -1,8 +1,9 @@
 ---
-title: "[블록 암호화] 블록 암호화 - CBC 모드"
+title: "블록 암호화 - CBC 모드"
 excerpt: "Block Cipher - CBC"
 date: "2025-11-28"
-categories: [crypto]
+category: crypto
+tags: [cryptography, Block Cipher]
 ---
 
 `CBC` 모드는 Cipher Block Chaining의 약자로, `ECB`보다 안전한 운용 방식입니다.

@@ -1,8 +1,9 @@
 ---
-title: "[블록 암호화] 블록 암호화 - CTR 모드"
+title: "블록 암호화 - CTR 모드"
 excerpt: "Block Cipher - CTR"
 date: "2025-11-30"
-categories: [crypto]
+category: crypto
+tags: [cryptography, Block Cipher]
 ---
 
 블록 암호화 운용 모드의 `ECB`와 `CBC` 말고도 `CFB`나 `OFB`도 있지만,  
