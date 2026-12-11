@@ -10,6 +10,21 @@ export interface PostMetadata {
   tags: string[];
 }
 
+const seoulDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short" });
+
+export function notionUpdatedDate(timestamp: string): string {
+  const isoDate = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
+    .exec(timestamp)?.[1];
+  const instant = new Date(timestamp);
+  if (!isoDate || isoDate.startsWith("0000") || !Number.isFinite(instant.getTime())
+    || new Date(isoDate).toISOString().slice(0, 10) !== isoDate) {
+    throw new NotionError("Invalid Notion last_edited_time.");
+  }
+  const updated = seoulDate.format(instant);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(updated)) throw new NotionError("Invalid Notion last_edited_time.");
+  return updated;
+}
+
 export function extractMetadata(page: NotionPage): PostMetadata {
   if (typeof page.title !== "string" || !page.title.trim()) {
     throw new NotionError("A non-empty title is required.");
@@ -51,6 +66,7 @@ function quoted(value: string): Scalar<string> {
 export function createFrontmatter(
   { title, excerpt, date, category, tags }: PostMetadata,
   postId: string,
+  updated?: string,
 ): string {
   if (!isPostId(postId)) throw new NotionError("Invalid Frontmatter post_id.");
   const document = new Document({
@@ -60,6 +76,7 @@ export function createFrontmatter(
     category,
     tags,
     post_id: quoted(postId),
+    ...(updated !== undefined && { updated: quoted(updated) }),
   }, { version: "1.1" });
   const tagSequence = document.get("tags", true);
   if (isSeq(tagSequence)) tagSequence.flow = true;

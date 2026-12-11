@@ -16,6 +16,7 @@ export interface LocalPost {
   relativePath: string;
   extension: ".md" | ".mdx";
   version: string;
+  updated?: string;
 }
 
 interface ScanIssue {
@@ -32,7 +33,7 @@ interface LocalIndex {
   issues: ScanIssue[];
 }
 
-function readPostId(source: string): string | undefined {
+function readManagedFrontmatter(source: string): { postId: string; updated?: string } | undefined {
   const opening = /^\uFEFF?---[\t ]*(?:\r?\n|$)/.exec(source);
   if (!opening) return;
   const remainder = source.slice(opening[0].length);
@@ -54,7 +55,8 @@ function readPostId(source: string): string | undefined {
   if (!fields.has("post_id")) return;
   const id = fields.get("post_id");
   if (!isPostId(id)) throw new NotionError("Invalid Frontmatter post_id.");
-  return id;
+  const updated = fields.get("updated");
+  return { postId: id, updated: typeof updated === "string" ? updated : undefined };
 }
 
 function descriptorPath(handle: FileHandle): string {
@@ -100,7 +102,7 @@ export async function scanLocalPosts(repositoryRoot: string): Promise<LocalIndex
           excludedDocuments.has(entry.name.toLowerCase())) continue;
       index.total++;
       try {
-        const { id, version } = await (async () => {
+        const { frontmatter, version } = await (async () => {
           await using file = await open(filePath, fileFlags);
           const stat = await file.stat({ bigint: true });
           if (!stat.isFile()) throw new NotionError("Local post is no longer a regular file.");
@@ -109,12 +111,13 @@ export async function scanLocalPosts(repositoryRoot: string): Promise<LocalIndex
           if (fileVersion(await file.stat({ bigint: true })) !== version) {
             throw new NotionError("Local post changed during discovery.");
           }
-          return { id: readPostId(content), version };
+          return { frontmatter: readManagedFrontmatter(content), version };
         })();
-        if (!id) {
+        if (!frontmatter) {
           index.manual++;
           continue;
         }
+        const { postId: id } = frontmatter;
         index.managed++;
         if (duplicates.has(id) || index.posts.has(id)) {
           duplicates.add(id);
@@ -122,7 +125,7 @@ export async function scanLocalPosts(repositoryRoot: string): Promise<LocalIndex
           index.issues.push({ kind: "conflict", relativePath: path, message: "Duplicate local post_id." });
           continue;
         }
-        index.posts.set(id, { postId: id, relativePath: path, extension, version });
+        index.posts.set(id, { ...frontmatter, relativePath: path, extension, version });
       } catch (error) {
         index.issues.push({
           kind: "error", relativePath: path,
@@ -262,7 +265,7 @@ export async function savePost(
   const parts = relativePath.split("/");
   const name = parts.pop()!;
   const extension = extname(name);
-  if (!isPostId(postId) || readPostId(content) !== postId || relativePath.includes("\\") ||
+  if (!isPostId(postId) || readManagedFrontmatter(content)?.postId !== postId || relativePath.includes("\\") ||
       [...parts, name].some((part) => !part || part.startsWith(".") || part.includes("\0")) ||
       (existing ? existing.postId !== postId || existing.relativePath !== relativePath ||
         existing.extension !== extension || (extension !== ".md" && extension !== ".mdx")
@@ -310,7 +313,7 @@ export async function savePost(
         throw new NotionError("Existing post changed after discovery.");
       }
       const current = await file.readFile();
-      if (readPostId(current.toString("utf8")) !== postId ||
+      if (readManagedFrontmatter(current.toString("utf8"))?.postId !== postId ||
           fileVersion(await file.stat({ bigint: true })) !== existing.version) {
         throw new NotionError("Existing post changed after discovery.");
       }

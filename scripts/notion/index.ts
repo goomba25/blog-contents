@@ -2,7 +2,7 @@ import { loadEnvFile } from "node:process";
 import { createPostId, processImages } from "./assets.js";
 import { NotionClient, NotionError, readNotionConfig } from "./client.js";
 import { assertPublishableText, convertMarkdown, validatePostBody } from "./converter.js";
-import { createFrontmatter, extractMetadata } from "./metadata.js";
+import { createFrontmatter, extractMetadata, notionUpdatedDate } from "./metadata.js";
 import { findNewPostCollisions, matchPosts, newPostPath, savePost, scanLocalPosts } from "./storage.js";
 
 function loadConfig() {
@@ -30,6 +30,9 @@ function safeLabel(value: string, ...secrets: string[]): string {
 }
 
 async function main(): Promise<number> {
+  const args = process.argv.slice(2);
+  const force = args[0] === "--force";
+  if (args.length !== Number(force)) throw new NotionError("Usage: npm run notion -- [--force]");
   const config = loadConfig();
   const root = process.cwd();
   const local = await scanLocalPosts(root);
@@ -67,7 +70,7 @@ async function main(): Promise<number> {
   }
   const pathConflicts = await findNewPostCollisions(root, newPaths.values());
 
-  const totals = { CREATED: 0, UPDATED: 0, UNCHANGED: 0, FAILED: 0 };
+  const totals = { CREATED: 0, UPDATED: 0, UNCHANGED: 0, SKIPPED: 0, FAILED: 0 };
   let createdImages = 0;
   let reusedImages = 0;
   for (const [index, result] of results.entries()) {
@@ -81,13 +84,20 @@ async function main(): Promise<number> {
       const path = existing?.relativePath ?? newPaths.get(postId);
       if (!path || pathConflicts.has(path)) throw new NotionError("Post storage path conflicts.");
 
+      const updated = notionUpdatedDate(page.lastEditedTime);
+      const secrets = [config.token, config.dataSourceId, page.id];
+      if (!force && existing?.updated === updated) {
+        totals.SKIPPED++;
+        console.log(`SKIPPED | ${safeLabel(path, ...secrets)}`);
+        continue;
+      }
+
       const { markdown } = await client.retrievePageMarkdown(page.id);
       const metadata = extractMetadata(page);
-      const secrets = [config.token, config.dataSourceId, page.id];
       for (const value of [metadata.title, metadata.excerpt, metadata.category ?? "", ...metadata.tags]) {
         assertPublishableText(value, secrets);
       }
-      const frontmatter = createFrontmatter(metadata, postId);
+      const frontmatter = createFrontmatter(metadata, postId, updated);
       const images = await processImages(convertMarkdown(markdown), postId);
       validatePostBody(images.markdown, postId, secrets);
       const status = await savePost(root, path, postId, frontmatter + "\n" + images.markdown,
@@ -103,7 +113,7 @@ async function main(): Promise<number> {
     }
   }
   console.log(`Created: ${totals.CREATED} | Updated: ${totals.UPDATED} | Unchanged: ${totals.UNCHANGED}`
-    + ` | Failed: ${totals.FAILED} | Local only: ${matches.localOnly?.length ?? "unavailable"}`
+    + ` | Skipped: ${totals.SKIPPED} | Failed: ${totals.FAILED} | Local only: ${matches.localOnly?.length ?? "unavailable"}`
     + ` | Images saved: ${createdImages} | Images reused: ${reusedImages}`);
   return totals.FAILED ? 1 : 0;
 }
