@@ -1,0 +1,209 @@
+---
+title: "QNX Architecture"
+excerpt: "QNX OS Architecture"
+date: "2026-12-12"
+category: platform
+tags: [QNX, Architecture]
+post_id: "4e624d5021ae3089829e1b275b113e98140245b6d288368a2186159b2feca0e5"
+updated: "2026-12-12"
+---
+
+QNX는 Microkernel 기반의 “RTOS”로,<br />대부분의 드라이버 및 시스템 서비스를 독립 프로세스로 구성하는 OS입니다.
+- **User Space**는 어플리케이션 뿐만 아니라, 드라이버와 파일시스템, 그리고 Resource Manager가 동작합니다.
+- **Kernel Space**는 `procnto`라는 핵심 모듈이 자리하고 있고, 이 procnto는 Microkernel과 Process Manager로 구성된 형태입니다.
+- 특징적으로 일반적인 리눅스와 다르게 Device Driver, Filesystem, Network Manager 등이 독립적인 **User Space**의 프로세스로 동작합니다.
+- 이러한 구조로 각 시스템 서비스의 독립성/격리성을 확보할 수 있습니다.
+
+## Boot Process
+
+```c
+Boot ROM ⇒ IPL ⇒ startup ⇒ procnto ⇒ Boot Script ⇒ User Space Process
+```
+
+| 구성 요소 | 구분 | 역할 |
+| --- | --- | --- |
+| Boot ROM | SoC 제조사에서 제공하는 내장 부팅 코드 | 부팅 장치 선택 및 초기 부트로더 로딩 |
+| IPL (Initial Program Loader) | QNX 초기 부트로더 | Clock, DDR 등의 최소한의 하드웨어 초기화 및 IFS를 RAM에 로딩 |
+| startup | QNX 보드 및 시스템 초기화 코드 | CPU, 타이머, 인터럽트 컨트롤러, 메모리 등을 초기화 하고 System page와 Callout을 구성 |
+| procnto | QNX 운영체제 핵심 구성 요소 | 스케줄링, IPC, 메모리 관리, 프로세스 관리 등 운영체제의 핵심 기능을 초기화 |
+| Boot Script | 사용자 공간 실행 환경 구성 | 정의된 프로세스를 지정된 순서에 따라 실행 |
+| User Space Process | 사용자 공간 프로세스 | 드라이버, 리소스 매니저, 시스템 서비스, 어플리케이션 등이 독립 프로세스로 실행 |
+
+## procnto
+
+Process Manager(proc) + Microkernel(nto)의 결합 형태의 모듈입니다.
+
+[A true kernel](https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/intro_True_kernel.html)
+- 시스템에서 PID 1을 가집니다.
+- 두 구성 요소는 모든 프로세스의 주소 공간을 공유합니다. (담당 기능 및 실행 방식은 다릅니다.)
+- Kernel Space에서 주로 동작하지만 Kernel Mode(CPU)로 항상 실행되는 건 아닙니다.
+
+### Microkernel
+
+Microkernel은 운영 체제의 기본적인 실행 환경을 제공합니다. (리눅스는 Monolithic Kernel 사용)
+
+최소한의 기본 기능만을 제공한다고 보는 것이 좋습니다.
+- 스레드 관리 및 스케줄링 (QNX는 프로세스가 아닌 스레드 기준 스케줄링)
+- IPC
+- 인터럽트 전달
+- 타이머
+- 시그널
+- 그 외의 것들…
+
+일반적인 리눅스와 다르게 드라이버, 파일시스템 등이 커널에 없습니다.
+
+### Process Manager
+
+Process Manager는 시스템에서 실행되는 프로세스의 생명주기를 관리합니다.
+
+이 모듈은 런타임 시스템에 필수적이며, 3 가지의 주요 영역으로 구성됩니다.
+- **Process Management**
+	- 프로세스 생성/삭제 및 UID, GID, 프로세스 속성을 관리
+- **Memory Management**
+	- 가상/물리/공유 메모리의 기본 요소 관리
+	- 프로세스 간 POSIX 공유 메모리 관리
+	- 여기서 생성되는 경로가 `/dev/shmem`
+- **Pathname Management**
+	- Resource Manager가 연결될 수 있는 경로 공간을 관리
+
+## Resource Manager
+
+RM(Resource Manager)은 특정 리소스를 관리하고, 어플리케이션의 접근 요청을 처리하는 역할을 합니다.
+- 일반적인 리눅스의 Kernel에서 하던 드라이버, 파일시스템 등을 RM에서 처리합니다.
+
+RM은 그 자체로 하드웨어를 제어하는 드라이버 역할을 할 수도 있고,<br />드라이버 모듈을 로드해서 하드웨어를 제어할 수도 있습니다.
+- 드라이버 모듈이 죽으면 연결된 RM이 죽습니다.
+- 하드웨어에서 생기는 장애(버스 에러, DMA 에러 등)는 전체 시스템에 영향을 줄 수 있습니다.
+
+| 형태 | 예 | 하드웨어 제어 주체 |
+| --- | --- | --- |
+| 프로세스 자체가 드라이버 | `devc-ser*` | 리소스 매니저 |
+| 프로세스 안에 드라이버 모듈 로드 | `io-sock • devs-*.so` | 안에 로드된 드라이버 모듈 |
+
+### Resource Manager Process
+
+RM은 크게 3 계층으로 구분할 수 있습니다.
+1. Client Lib (User Space)
+	- Client App이 `open/read/write` 등을 호출하면, Client Lib가 메세지를 RM으로 전달
+2. Microkernel (Kernel Space)
+	- IPC로 메세지를 Resource Manager로 전달하고, 스케줄링 수행
+3. Resource Manager Lib (User Space)
+	- 메세지를 수신하고 Handler 호출 및 결과를 반환
+	- 처리 방식
+		- 시작 순서
+			1. 채널을 생성 (`dispatch_create()`)
+			2. `resmgr_attach()`로 경로를 프로세스 매니저에 등록
+			3. 메시지를 받아 처리하는 루프 동작 (`dispatch_block()` → `dispatch_handler()` 반복)
+		- 요청 처리(루프 동작 중)
+			1. `dispatch_block()`이 Microkernel이 전달한 메시지를 수신
+			2. `dispatch_handler()`가 요청 종류에 맞는 핸들러를 호출
+			3. 핸들러가 실제 자원 접근과 처리를 수행
+			4. 결과가 Microkernel을 거쳐 Client로 반환되고, 루프는 다시 대기
+
+### 주요 Resource Manager
+
+| 이름 | 역할 | 잡는 경로 예시 |
+| --- | --- | --- |
+| `devc-*` | 문자 디바이스 (시리얼, 콘솔) | `/dev/ser1`, `/dev/con1` |
+| `devb-*` | 블록 디바이스 + 파일시스템 (fs-qnx6.so 등 로드) | `/dev/hd0`, 마운트 포인트 |
+| `devf-*` | 플래시 파일시스템 | `/dev/fs0` |
+| `io-pkt` / `io-sock` | 네트워크 스택 | `/dev/socket` |
+| `io-usb-otg`, `io-audio` 등 | USB, 오디오 스택 | `/dev/usb`, `/dev/snd` |
+| `pipe`, `mqueue` | 파이프, POSIX 메시지 큐 | `/dev/pipe`, `/dev/mqueue` |
+| `slogger2` | 시스템 로그 | `/dev/slog2` |
+| `pci-server`, `random` 등 | PCI 버스, 난수 | `/dev/pci`, `/dev/random` |
+
+# QNX Filesystem
+
+QNX는 가상 경로 트리를 먼저 두고, 각 하위 경로에 개별적인 RM이 접목되는 분산 구조입니다.
+
+![](/assets/4e624d5021ae3089829e1b275b113e98140245b6d288368a2186159b2feca0e5/d55e2d171abab74e4721c8ed54e1f8084ab03be726247fba27d90187620ce544.png)
+
+### Filesystem Process (SD/eMMC)
+
+1. Application → `open`
+2. procnto(Pathname Manager) → 경로 담당 RM 확인
+3. procnto(Microkernel) → RM에 파일 열기 요청
+4. Resource Manager → 파일 탐색 및 열기
+5. Application → `read/write`
+6. procnto(Microkernel) → 연결된 RM에 I/O 요청
+7. Resource Manager → 파일시스템 데이터 읽기/쓰기
+8. Device Driver → SD/eMMC 접근
+> 💡 `open`은 경로 탐색이 필요하지만, `read/write`는 반환된 파일 디스크립터를 이용하므로 경로 탐색을 다시 수행하지 않습니다.
+
+### Filesystem Process (IFS)
+
+1. Application → open(`/proc/boot/xxx`)
+2. procnto(Pathname Manager) → 경로 담당이 `procnto`
+3. procnto(Microkernel) → IFS 파일 열기 요청
+4. procnto(IFS 관리 기능) → 파일 탐색 및 열기
+5. Application → `read`
+6. procnto(Microkernel) → IFS 읽기 요청
+7. procnto(IFS 관리 기능) → IFS 파일 데이터 읽기
+8. RAM → 메모리에 올라간 파일 데이터에 접근
+> 💡 IFS는 읽기 전용으로, RM이 아닌 `procnto`가 관리합니다.
+>
+> 별도의 파일시스템 드라이버 마운트 작업이 필요하지 않습니다.
+
+### Filesystem classification
+
+[Filesystems](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/fsys.html)
+
+[Filesystem classes](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/fsys_FSYSCLASSES.html)
+
+| 파일시스템 | 분류 | 모듈 | 실체 / 특징 |
+| --- | --- | --- | --- |
+| IFS (`/proc/boot`) | Image | 부트 이미지의 일부 | RAM에 올라간 이미지. 읽기 전용 |
+| Power-Safe (QNX6) | Block | `fs-qnx6.so` | 전원 차단에 손상되지 않음. 쓰기용 영구 저장소. |
+| DOS (FAT) | Block | `fs-dos.so` | SD, eMMC 등. `qnx-ifs`를 두는 파티션으로 사용 |
+| QTD | Block | `fs-qtd.so` | 무결성 보호 (secure boot 환경) |
+| `/proc` | Virtual | `procnto` 내장 | 매체 없음, 요청이 올 때 생성 |
+
+- SD/eMMC는 부팅 파티션을 보통 FAT로 구성하고 나머지를 QNX6로 구성한다고 합니다.
+
+### Pathname Tree
+
+경로와 Resource Manager의 매핑을 확인할 수 있습니다.
+```javascript
+# ls /proc/mount
+0,1,1,1,4294967295  0,1,1,2,4294967295  0,24592,4,0,11  dev
+0,1,1,12,5          0,1,1,21,0          0,24593,4,0,11  proc
+0,1,1,14,13         0,106518,1,9,11     0,24594,1,0,11  usr
+0,1,1,18,11         0,2,1,0,4           0,65559,1,0,11  var
+0,1,1,19,8          0,20485,1,0,6       data
+```
+\[`노드 ID`, `PID`, `Channel ID`, `Handle`, `File Type`\] 형식으로 구성됩니다.
+- `노드 ID`
+	- 해당 RM이 어떤 장치에서 동작하는 지 나타내는 ID
+	- 각 장치를 기준으로 붙이는 번호
+	- 로컬은 0 (단일 장치 환경은 모두 0)
+- `PID`
+	- RM의 프로세스 ID
+	- `pidin`으로 확인 가능
+- `Channel ID`
+	- RM이 `ChannelCreate`로 생성한 채널 번호
+	- Client가 `open`을 요청하면 이 채널을 통해 메시지를 전달
+- `Handle`
+	- RM이 `resmgr_attach`로 경로를 등록할 때 붙이는 식별자
+	- 하나의 프로세스가 여러 경로에 등록했을 때 구분하는 역할
+- `File Type`
+	- 어떤 종류의 리소스인지 나타내는 값
+	- `sys/ftype.h`에 `_FTYPE_*` 로 정의
+	- `0xFFFFFFFF`는 모든 타입
+
+# Linux vs QNX
+
+| 구분 | 리눅스 | QNX |
+| --- | --- | --- |
+| 커널 구조 | Monolithic kernel. 드라이버와 파일시스템이 커널 공간 프로세스 | Microkernel. 드라이버와 파일시스템이 사용자 공간 프로세스 |
+| 파일시스템 | 커널 내부 | IFS와 `/dev/shmem`은 `procnto`, 나머지는 RM(`fs-qnx6` 등) |
+| 앱과 통신 | read → syscall → 커널 VFS → 드라이버 | read → MsgSend → RM(별도 프로세스) |
+| 경로 관리 | 커널의 VFS | `procnto`의 프로세스 매니저가 경로 공간을 관리하고, RM가 접두어 단위로 일부를 맡아 등록 |
+| 경로의 의미 | 경로는 파일 시스템 안의 위치 | 경로 접두어 하나하나가 "어느 리소스 매니저가 맡는가"를 나타내는 식별자 |
+| 루트(/) | 보통 디스크 파티션(또는 `initramfs`)이 마운트 됨 | IFS 내용이 `/proc/boot`에 보임. 루트 구성은 BSP마다 다름. IFS는 RAM에 올라가 있어서 디스크 드라이버 없이도 동작 |
+| 같은 경로에 여러 개 마운트 | 기본은 나중 것이 앞의 것을 가림 (`overlayfs` 등으로 `union` 가능) | 한 접두어에 여러 매니저를 등록할 수 있고, 디렉터리 내용이 합쳐 보임 (`union`) |
+| 드라이버 장애 | 드라이버 버그가 커널 전체에 영향을 줄 수 있다 | 해당 프로세스만 죽고 재시작할 수 있다 |
+| 디바이스 접근 | `/dev` 노드가 커널 드라이버에 연결 | `/dev `노드도 리소스 매니저가 등록한 경로 |
+| IPC | `pipe`, `socket`, `shm` 등 다양 | 메시지 패싱이 기본이고 모든 것의 기반 |
+
+- 찾아보다보니 RTOS의 특성 상 타이머의 역할이 가장 중요한 역할 중 하나여서 Microkernel을 쓰고 모두 User Space 동작으로 처리하는 듯하다.
