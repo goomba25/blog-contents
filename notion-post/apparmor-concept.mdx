@@ -1,0 +1,145 @@
+---
+title: "AppArmor 개념"
+excerpt: "Basic Concepts of AppArmor in MAC"
+date: "2026-12-14"
+category: sec
+tags: [Linux, Access Control, MAC]
+post_id: "08ad59a357a1408eb80468094b759b57ef039366bdc661089e3eeea69196d6db"
+updated: "2026-12-14"
+---
+
+AppArmor는 Linux에서 프로세스의 자원 접근 권한을 제한하기 위한 MAC 기반 보안 기술입니다.
+
+Linux의 기본적인 접근 제한 방식인 DAC은 사용자 및 그룹의 권한을 기반으로 자원에 대한 접근을 제어하지만,<br />**AppArmor**는 프로세스에 적용된 보안 정책(**Profile**)을 기반으로 접근 권한을 제어합니다.
+- Canonical의 Ubuntu OS 등에 기본적으로 포함됩니다.
+- Embedded 보다 Server 용도로 많이 사용된다고 합니다.
+
+### AppArmor 지원 범위
+
+- 지원되는 세부 범위는 커널 및 AppArmor 버전에 따라 달라질 수 있습니다.
+
+| 대상 | 설명 |
+| --- | --- |
+| File | 파일 읽기, 쓰기 및 생성 등의 접근 |
+| Execution | 다른 프로그램의 실행 및 프로파일 전환 |
+| Capability | Linux Capability 사용 |
+| Network | 네트워크 소켓 사용 |
+| Signal | 프로세스 간 시그널 송수신 |
+| Ptrace | 다른 프로세스의 추적 및 제어 |
+| Mount | 파일 시스템 마운트 및 언마운트 |
+
+### AppArmor 구성
+
+Space 기준으로 구성 요소를 분리하면 아래와 같습니다.
+
+| 영역 | 구성 요소 | 설명 |
+| --- | --- | --- |
+| Kernel | Kernel Module (LSM) | 보안 정책을 기반으로 접근 권한 검사 및 제어 |
+| User | Library / Utility | Profile 작성, 관리 및 Kernel 로드 |
+| User | systemd | 부팅 시 AppArmor Service를 통해 Profile 로드 |
+| User | D-Bus | 프로세스 간 D-Bus 통신에 대한 접근 제어 연동 |
+
+### AppArmor 동작 과정
+
+![](/assets/08ad59a357a1408eb80468094b759b57ef039366bdc661089e3eeea69196d6db/29f7247be47b75b0152dd7045b16d9bf8ac8c5fb60e7a01c20e30c46c9392aad.png)
+
+| 동작 | 설명 |
+| --- | --- |
+| Boot | `apparmor.service` 실행 |
+| Profile load | `apparmor_parser`가 Profile 파싱 및 `securityfs`를 통해 커널로 로드 |
+| Process Execution | 프로그램 실행 시 연결된 Profile 정책을 적용 |
+| Policy Check | 자원 접근 시 LSM Hook으로 보안 정책을 검사 |
+| Access Control | 동작 모드에 따라 접근 차단 또는 로그 출력 |
+
+## 프로파일
+
+Profile은 프로그램 및 프로세스에 적용할 보안 정책을 작성합니다.
+- 일반적으로 AppArmor Profile은 다음 경로에 관리됩니다. (`/etc/apparmor.d/`)
+- Profile은 관례적으로 프로그램 실행 경로를 `/`를 `.`으로 작성합니다.
+
+| 실행 파일 | Profile 작성 |
+| --- | --- |
+| /usr/bin/test | /etc/apparmor.d/usr.bin.test |
+
+### Permission
+
+AppArmor에서 사용하는 대표적인 파일 접근 권한입니다.
+
+| 권한 | 설명 |
+| --- | --- |
+| `r` | 읽기 |
+| `w` | 쓰기 |
+| `a` | 추가 기록(Append) |
+| `k` | 파일 잠금(Lock) |
+| `l` | 하드 링크 생성 |
+| `m` | 실행 가능한 메모리 매핑 |
+| `x` | 프로그램 실행 |
+| `i` | Inherit (독립X) |
+
+- `x`는 단독으로 사용하지 않고 프로파일 적용 방식을 지정하는 다른 문자와 함께 사용합니다.
+- `i`는 독립적인 권한이 아니고 실행 방식을 지정하는 문자입니다.
+
+| 권한 | 명칭 | 설명 |
+| --- | --- | --- |
+| `ix` | Inherit Execute | 기존 Profile을 상속하여 실행 |
+| `px` | Profile Execute | 별도의 Profile로 전환하여 실행 |
+| `Px` | Profile Execute | 별도의 Profile로 전환하며 환경 변수 정리 |
+| `cx` | Child Profile Execute | 하위 Profile로 전환하여 실행 |
+| `Cx` | Child Profile Execute | 하위 Profile로 전환하며 환경 변수 정리 |
+| `ux` | Unconfined Execute | AppArmor의 제한 없이 실행 |
+| `Ux` | Unconfined Execute | AppArmor의 제한 없이 실행하며 환경 변수 정리 |
+
+`safe`는 `LD_PRELOAD`, `LD_LIBRARY_PATH` 등 보안에 민감한 환경 변수를 제거하거나 무시하도록 합니다.
+
+대문자와 소문자로 표기된 차이는 `safe`/`unsafe` 키워드로 명시할 수 있습니다.
+```bash
+/usr/bin/testapp Px,
+safe /usr/bin/testapp px,
+
+/usr/bin/testapp px,
+unsafe /usr/bin/testapp Px,
+```
+- 각각 동일한 의미를 가집니다.
+
+### Path Pattern
+
+Profile에서 파일 및 디렉터리 경로를 지정할 때 와일드 카드 패턴을 쓸 수 있습니다.
+
+| 패턴 | 설명 |
+| --- | --- |
+| `*` | `/`를 제외한 0개 이상의 문자 |
+| `**` | `/`를 포함한 0개 이상의 문자 |
+| `?` | `/`를 제외한 임의의 문자 하나 |
+| `[abc]` | 지정된 문자 중 하나 |
+| `{foo,bar}` | 지정된 문자열 중 하나 |
+
+- 이런식으로 사용이 가능합니다.
+	```bash
+	/etc/example/*.conf r,
+	/var/lib/example/** rw,
+	```
+- `*`는 하위 경로를 포함하지 않지만, `**`는 하위 경로까지 포함할 수 있습니다.
+
+### Profile Mode
+
+AppArmor의 동작 모드는 2 가지 입니다.
+1. Enforce Mode : 보안 정책을 적용하고 허용되지 않은 접근을 **차단**
+2. Complain Mode : 허용되지 않은 접근을 차단하지 않고 **정책 위반을 기록**
+
+Complain Mode는 프로그램이 어떤 자원에 접근하는지 확인하고, Profile 작성/수정에 사용됩니다.
+- 명시적으로 정의된 `deny` 규칙은 적용됩니다.
+
+# AppArmor / SELinux 비교
+
+AppArmor와 SELinux는 모두 Linux의 대표적인 MAC 구현입니다.
+
+| 구분 | AppArmor | SELinux |
+| --- | --- | --- |
+| 접근 제어 모델 | MAC | MAC |
+| 주요 제어 방식 | Profile-based, Path-based | Label-based, Type Enforcement |
+| 파일 식별 기준 | 파일 경로 | 보안 레이블 |
+| 정책 적용 | Profile | 보안 컨텍스트 |
+| 주요 환경 | Ubuntu | Fedora |
+| 복잡도 | 상대적으로 간단하고 직관적 | 상대적으로 복잡하고 학습 곡선이 가파름 |
+
+
