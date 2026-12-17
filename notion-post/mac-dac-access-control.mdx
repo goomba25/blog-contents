@@ -1,0 +1,170 @@
+---
+title: "MAC / DAC (Access Control)"
+excerpt: "Access Control - MAC / DAC concept"
+date: "2026-12-14"
+category: sec
+tags: [Linux, Access Control]
+post_id: "34cbaaff02285514758743927fd51b0239280ce7564a6528a5e4c28b4f41f0f5"
+updated: "2026-12-17"
+---
+
+접근 제어(Access Control)는 시스템 내에서 사용자 또는 프로세스가 특정 자원에 접근하거나 연산을 수행하는 등의 권한을 제어하는 보안 기술입니다.
+
+그 중 대표적인 모델은 MAC 그리고 DAC이 있습니다.
+- RBAC, ABAC 등이 더 있습니다.
+
+# DAC
+
+임의적 접근 제어(Discretionary Access Control)로 자원의 소유자가<br />해당 자원에 대한 접근 권한을 설정하고 관리하는 방식입니다.
+- DAC만 사용하는 환경에서는 프로세스가 침해될 경우,<br />해당 프로세스가 가진 권한 내에서 다른 자원에 접근이 가능하다는 한계가 존재합니다.
+
+## 특징
+
+- Linux는 UID, GID 및 자원에 설정된 권한을 기반으로 접근 권한을 검사합니다.
+- 자원의 소유자가 접근 권한을 변경할 수 있습니다.
+- `chmod`, `chown`, ACL 등을 사용하여 권한을 관리할 수 있습니다.
+- 프로세스가 실행된 사용자의 권한을 기반으로 자원에 접근합니다.
+
+## POSIX Permission
+
+Linux에서 일반적으로 사용되는 파일 및 디렉터리 접근 권한 체계입니다.
+
+파일의 소유자(UID), 소유 그룹(GID)을 기준으로 권한을 설정합니다.
+```bash
+$ ls -l test.txt
+-rwxr-xr-- 1 root root test.txt
+```
+- 위와 같이 앞에 표시되는 권한입니다.
+- 순서대로 `파일 유형 | 소유자 권한 | 소유 그룹 권한 | 기타 사용자 권한` 입니다.
+
+| 권한 | 의미 | 숫자 |
+| --- | --- | --- |
+| `r` | Read | 4 |
+| `w` | Write | 2 |
+| `x` | Execute | 1 |
+| `-` | 권한 없음 | 0 |
+
+- 권한 변경은 `chmod`, 소유권 변경은 `chown`으로 수행됩니다. (일반 Linux 기준)
+	```shell
+	sudo chmod 755 test.txt
+	sudo chown user:user test.txt
+	```
+
+### 한계
+
+POSIX Permission은 권한을 설정할 수 있는 대상이 크게 세 가지로 제한된다는 한계가 존재합니다.
+- User : 파일 소유자
+- Group : 파일 소유 그룹
+- Other : 기타 사용자
+
+따라서 여러 사용자 또는 그룹에 개별적으로 권한을 부여하기 어렵습니다.
+
+이러한 한계를 보완하는 방식이 **ACL**입니다.
+
+## ACL
+
+Access Control List의 약자로, 특정 객체에 대한 주체별 접근 권한을 정의한 목록입니다.
+```shell
+$ getfacl test.txt
+# file: test.txt
+# owner: root
+# group: root
+user::rw-
+group::r--
+other::r--
+
+$ setfacl -m u:user1:r-- test.txt
+$ setfacl -m u:user2:rw- test.txt
+```
+- 위와 같은 방식으로 간단하게 테스트 가능합니다.
+- 이러한 POSIX ACL은 별도의 MAC이 아닌, 기존 DAC 권한 체계의 확장입니다.
+
+# MAC
+
+강제적 접근 제어(**Mandatory Access Control**)로 시스템 관리자가 정의한 보안 정책을 강제해서<br />자원에 대한 접근을 제어하는 방식입니다.
+- Linux에서 대표적인 MAC 구현은 **AppArmor**와 **SELinux**가 있습니다.
+
+## 특징
+
+- 시스템에 정의된 보안 정책을 기반으로 접근 권한을 검사합니다.
+- 일반 사용자나 자원의 소유자가 보안 정책을 임의로 변경할 수 없습니다.
+- DAC로 접근을 허용해도 MAC 정책에 의해 접근이 제한될 수 있습니다.
+- Root 권한으로 실행되는 프로세스도 보안 정책에 의해 접근이 제한될 수 있습니다.
+
+# MAC 과 DAC의 관계
+
+Linux 환경에서 MAC은 기존의 DAC을 대체하는 것이 아닙니다.
+
+추가적인 접근 제어 계층으로 동작합니다.
+
+| DAC | MAC | 접근 결과 |
+| --- | --- | --- |
+| Allow | Allow | Allow |
+| Allow | Deny | Deny |
+| Deny | Allow | Deny |
+| Deny | Deny | Deny |
+
+MAC과 DAC이 모두 적용되는 환경에서는 두 접근 제어 요건을 모두 만족해야 자원 접근이 가능해집니다.
+
+| 구분 | MAC | DAC |
+| --- | --- | --- |
+| 통제 주체 | 시스템 (관리자/정책) | 사용자 (소유자) |
+| 통제 기준 | 정책 | UID, GID, rwx mode |
+| 통제 대상 | 프로세스 | 파일 |
+| root 권한 | 제한 가능 | 거의 다 가능 |
+
+DAC → MAC 순서로 검증하며, MAC이 DAC 보다 더 세밀하게 권한 설정을 할 수 있습니다.
+
+## MAC이 DAC을 대체할 수 있는가
+
+결론은 “이론적으로 가능은 하지만 하지 않는다” 입니다.
+
+아래는 AppArmor(MAC)를 기준으로 MAC 만 사용하려는 경우 발생할 수 있는 문제를 정리해봤습니다.
+
+### 1. 복잡도가 증가
+
+DAC은 사용자, 그룹 및 소유권을 간략하게 설정이 가능합니다.
+```bash
+Janggu (Test)
+Huni   (Test)
+Manggu (Test)
+
+644 Janggu:Test ActionMask
+644 Manggu:Test PetStone
+```
+하지만 MAC은 개별적인 프로파일을 작성해야 합니다.
+```bash
+profile Janggu {
+    ActionMask rw,
+    PetStone r,
+}
+
+profile Huni {
+    ActionMask r,
+    PetStone r,
+}
+
+profile Manggu {
+    ActionMask r,
+    PetStone rw,
+}
+```
+
+### 2. 시스템 구성이 고정되지 않은 환경에서의 비용 증가
+
+`/lib`, `/bin` 등의 시스템 바이너리가 업데이트 될 수 있는 환경일 경우
+- 업데이트에 따라 프로세스가 사용하는 자원이나 경로가 달라질 수 있습니다.
+- 필요한 경우 업데이트 마다 AppArmor 프로파일을 수정해야 합니다.
+- 이에 따라 복잡도 및 유지보수 측면에서 비용이 증가합니다.
+
+### 3. 다른 사용자의 접근 권한 문제
+
+예를 들어 `testapp`이 `/home/user1`에 권한이 있을 경우
+- 새로운 사용자 `user2`가 추가되고, `testapp`을 실행하면, `user2`가 `user1`에 접근이 가능합니다.
+- 서로 다른 사용자가 서로 다른 프로파일을 사용하도록 할 수 있지만, 사용자가 늘어날수록 복잡도가 증가합니다.
+
+### 4. 성능 저하
+
+MAC은 커널에서 보안 정책을 검사하는데, 이 경우 성능 저하로 이어질 수 있습니다.
+
+실제로 AppArmor가 너무 많은 검사를 진행할 경우 성능에 영향을 끼칩니다.

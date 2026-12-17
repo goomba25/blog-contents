@@ -1,0 +1,61 @@
+---
+title: "QNX QEMU"
+excerpt: "Run QNX OS on QEMU"
+date: "2026-12-17"
+category: platform
+tags: [QNX, QEMU]
+post_id: "d085d1c3edee1cf5081ecb69d97de7e9a7f67a2cb824a98465daa622ace01f92"
+updated: "2026-12-17"
+---
+
+QNX OS를 QEMU로 실행해볼 수 있습니다.
+
+## 사전 설정
+
+무료 라이센스를 활용하여 QNX QEMU 소스를 다운로드하기 위한 과정입니다.
+1. [QNX Software Systems](https://www.qnx.com/account/login.html?returnaddress=/account/dashboard) 에서 계정을 생성합니다.
+2. [Free Access to QNX](https://www.qnx.com/products/everywhere/) 에서 라이센스를 생성합니다.
+3. myQNX License Manager에서 생성된 계정의 User에 자기 자신을 등록합니다.
+4. [Linux QNX Software Center](https://www.qnx.com/download/group.html?programid=29178)를 다운로드합니다.
+5. 다운로드 된 run 파일을 실행하여 QNX Software Center를 실행합니다.
+6. 로그인 후 Add Installation에서 QNX Software Development Platform 8.0을 설치합니다.
+```shell
+# 설치된 sdp8.0
+$ ls qnx800
+bsp  host  qnxsdp-env.bat  qnxsdp-env.sh  target
+```
+
+## QEMU 빌드
+
+```shell
+$ source qnx800/qnxsdp-env.sh
+QNX_HOST=/path/qnx800/host/linux/x86_64
+QNX_TARGET=/path/qnx800/target/qnx
+MAKEFLAGS=-I/path/qnx800/target/qnx/usr/include
+$ mkdir qemu_qnx
+$ cd qemu_qnx
+$ mkqnximage --type=qemu --arch=x86_64 --build
+
+...
+Options with non-default values:
+
+
+For full list of options, run "mkqnximage --options"
+```
+
+## QEMU 실행
+
+```shell
+$ mkdir qemu_qnx
+$ cd qemu_qnx
+$ mkqnximage --type=qemu --arch=x86_64 --build --run
+...
+To exit QEMU, type <ctrl>a x
+
+Process count:21
+Startup complete
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+# 
+```
+- QEMU를 종료하려면 `ctrl + a + x` 입력 또는 다른 터미널에서 `mkqnximage --stop`으로 종료할 수 있습니다.
