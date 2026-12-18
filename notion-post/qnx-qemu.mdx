@@ -5,7 +5,7 @@ date: "2026-12-17"
 category: platform
 tags: [QNX, QEMU]
 post_id: "d085d1c3edee1cf5081ecb69d97de7e9a7f67a2cb824a98465daa622ace01f92"
-updated: "2026-12-17"
+updated: "2026-12-18"
 ---
 
 QNX OS를 QEMU로 실행해볼 수 있습니다.
@@ -59,3 +59,26 @@ QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
 # 
 ```
 - QEMU를 종료하려면 `ctrl + a + x` 입력 또는 다른 터미널에서 `mkqnximage --stop`으로 종료할 수 있습니다.
+
+### sshd 오류
+
+QEMU 실행 시 `sshd` 오류가 발생할 수 있습니다.
+
+QEMU는 실제 Host PC의 CPU가 아닌 가상 CPU(vCPU)를 사용한다고 합니다.
+- OpenSSL은 가상 CPU가 제공하는 CPU 기능 정보를 기반으로 최적화된 암호화 연산 코드를 선택합니다.
+- 이 과정에서 CPU 확장 명령어 및 하드웨어 가속 기능의 호환성 문제로 인해 `sshd` 실행 오류가 발생할 수 있습니다.
+
+이러한 CPU 하드웨어의 가속 기능을 비활성화해서, CPU 명령어 또는 가속 기능과 관련된 호환성 문제를 우회할 수 있습니다.
+```shell
+export OPENSSL_ia32cap=0
+```
+- `sshd` 실행 전에 해당 환경 변수를 설정하면 CPU 최적화 코드 대신 대체 연산 코드를 사용한다고 합니다.
+- 암호화 연산 성능이 저하될 수 있지만, 암호화 알고리즘 자체는 변경되지 않는다고 합니다.
+
+`local/snippets`에 `ifs_env.custom` 파일을 만들고 내용을 작성하면 적용됩니다.
+```shell
+cat > ifs_env.custom <<'EOF'
+OPENSSL_ia32cap=0
+EOF
+```
+- 적용하기 위해 다시 빌드해야 합니다. (`--build`)
