@@ -314,8 +314,11 @@ function rewriteSyntax(source: string): string {
   while (true) {
     let mask: Edit | undefined;
     visit(tree, (node) => {
-      if (mask || node.type !== "html" || !/^<table(?=[\s>])/.test(node.value)) return;
-      const { start } = span(node);
+      if (mask || node.type !== "html" || !/^\s*<table(?=[\s>])/.test(node.value)) return;
+      // A partially consumed list tab can leave virtual spaces in node.value.
+      const { start: offset, end } = span(node);
+      const start = source.indexOf("<table", offset);
+      if (start < offset || start >= end) return;
       if (!/^[\t ]*$/.test(linePrefix(source, start))) return;
       const tag = readTag(source, start);
       if (!tag) return;
