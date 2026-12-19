@@ -1,0 +1,237 @@
+---
+title: "ChaCha20 알고리즘"
+excerpt: "Stream Cipher - ChaCha20 algorithm concept"
+date: "2026-12-20"
+category: crypto
+tags: [cryptography, Stream Cipher]
+post_id: "1e886cdaa2c03e604d747b91bf55372b25755fd9b36b8af62d854f7e7a853e5c"
+updated: "2026-12-20"
+---
+
+# Stream Cipher ?
+
+Stream Cipher는 대칭 키를 사용하는 암호 알고리즘으로,<br />일반적으로 대칭 키를 사용하는 블록 암호 알고리즘보다 속도가 빠릅니다.
+- 블록 암호화보다 ‘상당히’ 빠르게 동작합니다. (HSM이 없으면 약 3배 정도 빠르다고 합니다.)
+- 추가적으로 타이밍 공격에 민감하지 않다고 합니다.
+
+일반적인 블록 암호화보다 빠른 이유는<br />CPU는 XOR, 비트 쉬프트 그리고 덧셈과 같은 연산이 매우 빠른데,<br />Stream Cipher는 이러한 연산들로 구현되기 때문에 블록 암호화보다 속도가 빠를 수 있습니다.
+- RFC 7539, 8439 참조
+
+# ChaCha20 알고리즘?
+
+ChaCha20은 대칭 키를 기반으로 **Key Stream**을 생성하고,<br />평문과 XOR 연산을 수행하는 Stream Cipher 알고리즘입니다.
+
+Salsa20 알고리즘을 기반으로 설계되었고,<br />ChaCha라는 이름 뒤에 20은 내부적으로 <u>20번의 라운드</u>를 수행한다는 것을 의미합니다.
+
+### ChaCha 특징
+
+| 특징 | 설명 |
+| --- | --- |
+| 암호화 방식 | 대칭 키를 사용한 스트림 암호화 |
+| 지원 키 길이 | 256비트 (32바이트) 고정 |
+| Nonce 길이 | 96비트 (12바이트) 표준 |
+| 라운드 수 | 20 |
+| 최소 입력 | 0 바이트 |
+| 출력 길이 | 입력과 동일 |
+| 패딩 | 불필요 |
+| 병렬 처리 | 가능 |
+
+# 연산 방식
+
+## State 개념
+
+ChaCha20 알고리즘은 16개의 32비트 Word로 구성된 총 512비트의 **State**를 사용합니다.
+
+![](/assets/1e886cdaa2c03e604d747b91bf55372b25755fd9b36b8af62d854f7e7a853e5c/eb58d18073a1acbb388c161fc036639a21859a52c5bf2d2b6158eddd055be66b.png)
+
+**State**는 크게 4개의 구역으로 나눌 수 있습니다.
+
+| Word Index | 크기 | 설명 |
+| --- | --- | --- |
+| 0\~3 | 16바이트 | 고정 상수 |
+| 4\~11 | 32바이트 | 대칭 키 |
+| 12 | 4바이트 | Block Counter |
+| 13\~15 | 12바이트 | Nonce |
+
+### Constant
+
+Word 0 \~ 3은 고정 상수로 초기화 합니다.
+```shell
+0x61707865
+0x3320646e
+0x79622d32
+0x6b206574
+```
+- 각 값을 리틀 엔디안 바이트 순서로 변환하면 `expand 32-byte k`라는 ASCII 문자열이 됩니다.
+
+### Key
+
+32 바이트의 키 값을 4 바이트 청크로 나누어서 리틀 엔디안 방식으로 읽어서 Word 4\~11에 저장합니다.
+
+### Block Counter
+
+Word 12는 Key Stream 블록을 구분하기 위한 32비트의 Counter입니다.
+
+RFC 8439에서는 초기 카운터를 임의의 값으로 설정할 수 있다고 합니다.
+
+OpenSSL에서는 초기 카운트를 설정할 수 있도록 되어 있습니다. (기본 0)
+
+### Nonce
+
+Key와 동일하게 Nonce를 리틀 엔디안으로 읽어서 Word 13\~15에 저장합니다.
+
+## Quarter Round
+
+ChaCha 알고리즘은 기본적으로 1/4 라운트 연산으로 진행됩니다.
+
+16 개의 Word 중 지정된 4 개의 Word에 대해 연산을 수행하고, 다른 Word는 유지합니다.
+- 1/4 연산을 `QUARTERROUND(x,y,z,w)`로 나타낼 수 있습니다.
+```shell
+QUARTERROUND(a,b,c,d)
+
+1.  a += b; d ^= a; d <<<= 16;
+2.  c += d; b ^= c; b <<<= 12;
+3.  a += b; d ^= a; d <<<= 8;
+4.  c += d; b ^= c; b <<<= 7;
+```
+- `+` 연산은 32비트 모듈러 덧셈입니다.
+- `^` 연산은 비트 단위 XOR 연산입니다.
+- `<<< n` 연산은 n 비트의 왼쪽 회전 연산이다.
+```c
+/* 첫번째 열 연산 예시 */
+uint32_t state[16] = {...};
+/**  Index
+ *  0   1   2   3
+ *  4   5   6   7
+ *  8   9  10  11
+ * 12  13  14  15
+ */
+/* 1 연산 */
+state[0] += state[4];
+state[12] ^= state[0];
+state[12] = rotateLeft(state[12], 16);
+/* 2 연산 */
+state[8] += state[12];
+state[4] ^= state[8];
+state[4] = rotateLeft(state[4], 12);
+/* 3 연산 */
+state[0] += state[4];
+state[12] ^= state[0];
+state[12] = rotateLeft(state[12], 8);
+/* 4 연산 */
+state[8] += state[12];
+state[4] ^= state[8];
+state[4] = rotateLeft(state[4], 7);
+```
+- `uint32_t`는 부호가 없기 때문에 알아서 32비트 모듈러가 됩니다.
+
+## Round 연산
+
+ChaChar20은 Quarter Round를 수행하는 Word의 위치에 따라<br />**Column Round**와 **Diagonal Round**로 구분할 수 있습니다.
+- 각 라운드의 4개의 Quarter Round는 서로 영향을 주지 않기 때문에 병렬 처리가 가능합니다.
+- **Column Round**와 **Diagonal Round**는 순차적으로 진행해야 합니다. (병렬 X)
+
+### Column Rounds
+
+Quarter Round 연산을 세로로 진행하는 연산입니다.
+
+![](/assets/1e886cdaa2c03e604d747b91bf55372b25755fd9b36b8af62d854f7e7a853e5c/b00d93e91b27d017fc81ad5d982e5dc6b493b363bc21ff033b906f54978dffd7.png)
+```plain text
+QUARTERROUND(0, 4,  8, 12);
+QUARTERROUND(1, 5,  9, 13);
+QUARTERROUND(2, 6, 10, 14);
+QUARTERROUND(3, 7, 11, 15);
+```
+
+### Diagonal Rounds
+
+Quarter Round 연산을 대각선으로 진행하는 연산입니다.
+
+![](/assets/1e886cdaa2c03e604d747b91bf55372b25755fd9b36b8af62d854f7e7a853e5c/2240862864f549497e943942bc4be6e8742954109b2fe90b2c0703045736ffb8.png)
+```plain text
+QUARTERROUND(0, 5, 10, 15);
+QUARTERROUND(1, 6, 11, 12);
+QUARTERROUND(2, 7,  8, 13);
+QUARTERROUND(3, 4,  9, 14);
+```
+
+## Key Stream 생성
+
+ChaCha20은 Column Rounds와 Diagonal Rounds를 번갈아가며 20라운드를 실행합니다.
+
+| 연산 | 수행 횟수 |
+| --- | --- |
+| Column Round | 10회 |
+| Diagonal Round | 10회 |
+| 전체 Round | 20회 |
+| 전체 Quarter Round 연산 | 80회 |
+
+- 이후에 초기화 된 State와 20라운드의 연산이 종료되면,<br />State를 행렬 덧셈하고 Word를 순차적으로 리틀 엔디안으로 나열하면 키 스트림이 됩니다.
+- 다시 64바이트의 데이터가 됩니다.
+
+## 암호화 연산
+
+연산은 간단합니다.
+
+초기화된 키 스트림과 평문 또는 암호문을 XOR 연산하면 됩니다.
+- 키 스트림과 동일한 64바이트의 데이터를 암호화 할 수 있으며,<br />64바이트인 한 블록이 암호화 되면 블록 카운트를 증가시키고,<br />다시 키 스트림을 생성하고 XOR 연산을 진행하게 됩니다.
+
+여기서 중요한 점은 만약 64바이트보다 작은 데이터를 XOR 연산하는 경우,<br />남은 키 스트림은 남겨두고 다음 데이터가 들어올 때 까지 남겨두거나 삭제하게 된다는 점입니다.
+```plain text
+KeyStream(count:1) - 60byte
+PT(60byte)
+
+KeyStream(count:1) - 4byte
+PT(4byte)
+
+KeyStream(count:2) - 50byte
+PT(50byte)
+
+...
+```
+
+## 장점과 단점
+
+### 장점
+
+| 구분 | 설명 |
+| --- | --- |
+| 장점 | 하드웨어 암호화 가속 기능이 없는 환경에서도 우수한 소프트웨어 성능 |
+| 장점 | 데이터 길이에 따른 Padding 불필요 |
+| 장점 | Key Stream 블록 단위 병렬 처리 가능 |
+| 장점 | 암호화와 복호화 로직이 동일 |
+
+### 단점
+
+|  |  |
+| --- | --- |
+| 단점 | 동일한 키에 대한 Nonce 재사용 시 보안 취약성 발생 |
+| 단점 | Block Counter 크기에 따른 최대 암호화 길이 제한 |
+| 단점 | AES 하드웨어 가속을 지원하는 환경에서는 AES보다 성능이 낮을 수 있음 |
+
+# **Vector**
+
+NIST의 CAVP에서는 따로 ChaCha20의 Test Vector를 제공하지 않습니다.
+
+따라서 Openssl로 교차 검증을 통해 동작을 검증할 수 있습니다.
+- 주의할 점은 OpenSSL의 chacha20은 16바이트의 IV를 사용하는데,
+
+	앞의 4바이트는 블록 카운트를 지정하는 바이트이고 나머지 12바이트가 실제 Nonce입니다.
+```c
+#include <openssl/evp.h>
+
+void encrypt_chacha20(const uint8_t *key, const uint8_t *nonce,
+                      const uint8_t *in, uint8_t *out, size_t len)
+{
+    uint8_t iv[16] = {0};
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    (void)memmove(iv + 4, nonce, 12);
+
+    EVP_EncryptInit_ex(ctx, EVP_chacha20(), NULL, key, nonce);
+    int outlen;
+    EVP_EncryptUpdate(ctx, out, &outlen, in, len);
+
+    EVP_CIPHER_CTX_free(ctx);
+}
+```
+- 또한 데이터를 암호화하는 방식은 XOR이므로 암호화/복호화 구조가 동일하기 때문에<br />암호화 함수로 복호화를 진행해도 된다고 합니다.
