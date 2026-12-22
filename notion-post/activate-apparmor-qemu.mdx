@@ -1,0 +1,234 @@
+---
+title: "AppArmor 활성화 (QEMU)"
+excerpt: "Activate apparmor feature in qemu"
+date: "2026-12-22"
+category: sec
+tags: [QEMU, Access Control, MAC, Linux, AppArmor]
+post_id: "d74d1333ab0360a09483a74267dcb821f06c03f7f8dc583791bc196613835c0d"
+updated: "2026-12-22"
+---
+
+이전에 AppArmor를 QEMU로 테스트하기 위한 구성을 Yocto Layer 구조로 생성했습니다.
+
+`meta-security` 안에는 AppArmor 기능이 포함되어 관련 레시피 및 패키지를 제공합니다.
+
+| 파일 | 역할 |
+| --- | --- |
+| `recipes-mac/AppArmor/apparmor_3.1.3.bb` | AppArmor 사용자 공간 패키지 빌드 |
+| `recipes-kernel/linux/linux-yocto_%.bbappend` | 기존 linux-yocto 커널 레시피 확장 |
+| `recipes-kernel/linux/linux-yocto_security.inc` | 보안 기능에 따른 커널 설정 추가 |
+
+- 만약 AppArmor가 없는 Yocto 환경에서는 `meta-security` 레이어를 추가해주면 됩니다.
+	```plain text
+	BBLAYERS += "/path/meta-security"
+	```
+
+# AppArmor 기능 활성화
+
+`meta-access-control` 레이어에서 AppArmor 기능을 활성화 및 사용할 수 있도록 구성합니다.
+
+## 1. DISTRO_FEATURES
+
+`DISTRO_FEATURES` 는 Yocto에서 배포판이 지원할 기능을 정의하는 변수입니다.
+
+`local.conf`에 AppArmor 기능이 배포판에 추가될 수 있도록 설정합니다.
+- `meta-security/recipes-kernel/linux/linux-yocto_security.inc` 에 AppArmor에 대한 내용이 작성되어 있습니다.
+	```plain text
+	KERNEL_FEATURES:append = " ${@bb.utils.contains("DISTRO_FEATURES", "apparmor", " features/apparmor/apparmor.scc", "" ,d)}"
+	```
+- `meta-access-control/conf/templates/default/local.conf.sample`
+	```plain text
+	DISTRO_FEATURES:append = " apparmor"
+	```
+
+## 2. systemd 설정
+
+AppArmor의 프로파일 로드 서비스를 관리하고 `journalctl` 사용을 위해 `systemd`를 사용했습니다.
+
+`local.conf`에 시스템 초기화 관리자를 `systemd`로 설정합니다.
+- `meta-access-control/conf/templates/default/local.conf.sample`
+	```plain text
+	INIT_MANAGER = "systemd"
+	```
+
+### systemd / SysVinit 비교
+
+Yocto의 poky는 기본적으로 SysVinit을 사용합니다.
+```shell
+$ bitbake -e core-image-full-cmdline | grep 'INIT_MANAGER='
+# $INIT_MANAGER [2 operations]
+#     "${POKY_INIT_MANAGER}"
+#   "${POKY_INIT_MANAGER}"
+INIT_MANAGER="sysvinit"
+# $POKY_INIT_MANAGER
+POKY_INIT_MANAGER="sysvinit"
+```
+
+| 환경 | 기본 Init System |
+| --- | --- |
+| Yocto Poky | SysVinit |
+| Ubuntu 24.04 | systemd |
+| Debian | systemd |
+| Buildroot | BusyBox init |
+
+- `Buildroot`는 OP-TEE에서 본적이 있습니다.
+- 초기화 시스템별 설정은 `poky/meta/conf/distro/include`에서 찾을 수 있습니다.
+	```shell
+	$ ls init*
+	init-manager-mdev-busybox.inc  init-manager-none.inc  init-manager-systemd.inc  init-manager-sysvinit.inc
+	```
+기본적으로 Linux 환경에서 자주 볼 수 있는 `systemd` 를 사용하면<br />체계적인 시스템 초기화 및 서비스 관리 기능 등을 사용할 수 있습니다.
+
+| 구분 | SysVinit | systemd |
+| --- | --- | --- |
+| 서비스 정의 | Shell Script | Unit 파일 |
+| 서비스 실행 | 주로 순차 실행 | 의존성 기반 병렬 실행 |
+| 서비스 의존성 관리 | 제한적 | 체계적인 관리 |
+| 프로세스 관리 | PID 기반 | cgroups 기반 |
+| 서비스 자동 재시작 | 별도 구현 필요 | 기본 지원 |
+| 로그 관리 | syslog 등 별도 구성 | journald 지원 |
+| 보안 설정 | 별도 구현 필요 | Capability, Namespace 등 지원 |
+| 리소스 사용량 | 적음 | 상대적으로 많음 |
+
+## 3. Kernel Config
+
+파일 접근 및 프로그램 실행, 네트워크 접근 등을 커널에서 검사하고 제어하기 때문에<br />커널의 LSM(Linux Security Module) 및 AppArmor 기능을 활성화 해야 합니다.
+- `poky`와 `meta-security`의 커널 부분을 참고할 수 있습니다.
+
+커널 부분의 bbappend를 작성합니다.
+- `meta-access-control/recipes-kernel/linux/linux-yocto_%.bbappend`
+	```plain text
+	FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+	SRC_URI:append = " file://apparmor.cfg"
+	```
+	- 커널 레시피에 필요한 커널 설정을 추가합니다.
+- `meta-access-control/recipes-kernel/linux/files/apparmor.cfg`
+	```plain text
+	# Audit
+	CONFIG_AUDIT=y
+	CONFIG_AUDITSYSCALL=y
+
+	# Security
+	CONFIG_SECURITY=y
+	CONFIG_SECURITYFS=y
+	CONFIG_SECURITY_NETWORK=y
+
+	# AppArmor
+	CONFIG_SECURITY_APPARMOR=y
+	CONFIG_SECURITY_APPARMOR_HASH=y
+	CONFIG_SECURITY_APPARMOR_HASH_DEFAULT=y
+	CONFIG_DEFAULT_SECURITY_APPARMOR=y
+	```
+	- 기존에 `meta-security`에서 이미 적용 중인 설정은 중복으로 작성할 필요는 없습니다.
+
+| Kernel Config | 설명 |
+| --- | --- |
+| `CONFIG_AUDIT` | AppArmor의 접근 허용 및 거부 이벤트 등을 기록하기 위한 감사 기능 지원 |
+| `CONFIG_AUDITSYSCALL` | 시스템 콜에 대한 추가적인 감사 기능 지원 |
+| `CONFIG_SECURITY` | 커널의 LSM 프레임워크 활성화 |
+| `CONFIG_SECURITYFS` | 사용자 공간에서 커널의 보안 기능에 접근할 수 있는 가상 파일 시스템 제공 |
+| `CONFIG_SECURITY_NETWORK` | 네트워크 관련 작업에 대한 보안 검사 Hook 활성화 |
+| `CONFIG_SECURITY_APPARMOR` | AppArmor를 커널에 포함 |
+| `CONFIG_SECURITY_APPARMOR_HASH` | 로딩된 프로파일의 해시 계산 기능 지원 |
+| `CONFIG_SECURITY_APPARMOR_HASH_DEFAULT` | 프로파일 해시 계산 기능을 기본적으로 활성화 |
+| `CONFIG_DEFAULT_SECURITY_APPARMOR` | AppArmor를 기본 보안 모듈로 선택 |
+
+## 4. AppArmor 패키지 추가
+
+AppArmor의 기능을 활성화 했으니, 이미지에 AppArmor 패키지를 추가하도록 설정합니다.
+
+### 이미지별 적용
+
+특정 이미지를 빌드 할 때 패키지를 추가하려는 경우<br />타겟 이미지의 bbappend를 작성해서 패키지를 추가할 수 있습니다.
+- `meta-access-control/recipes-core/images/core-image-full-cmdline.bbappend`
+	```bash
+	IMAGE_INSTALL += "${@bb.utils.contains('DISTRO_FEATURES', 'apparmor', 'apparmor', '', d)}"
+	```
+	- `DISTRO_FEATURES`에 apparmor가 포함된 경우에만 패키지를 설치한다는 조건문입니다.
+	- 단순하게 `IMAGE_INSTALL:append = “ apparmor”`로 작성해도 상관은 없습니다. (지금은)
+
+### 모든 이미지 적용
+
+특정 이미지가 아닌, 모든 이미지에 AppArmor를 적용하려는 경우<br />`local.conf.sample`에 고정해버리면 됩니다.
+- **`meta-access-control/conf/templates/default/local.conf.sample`**
+	```bash
+	IMAGE_INSTALL:append = "${@bb.utils.contains('DISTRO_FEATURES', 'apparmor', ' apparmor', '', d)}"
+	```
+	- `IMAGE_INSTALL`을 사용하는 일반적인 이미지에는 공통으로 AppArmor 패키지가 추가됩니다.
+
+# 활성화 상태 확인
+
+빌드된 이미지에 AppArmor가 활성화된 것을 확인합니다.
+- QEMU 에서 실행합니다.
+
+### LSM
+
+LSM 활성화 목록에 AppArmor가 포함되었는지 확인합니다.
+```bash
+root@qemux86-64:~# cat /sys/kernel/security/lsm
+capability,landlock,apparmor
+```
+
+### AppArmor
+
+```bash
+root@qemux86-64:~# cat /sys/module/apparmor/parameters/enabled
+Y
+```
+
+| 출력 | 설명 |
+| --- | --- |
+| `Y` | AppArmor 활성화 |
+| `N` | AppArmor 비활성화 |
+| `No such file or directory` | 커널의 AppArmor 지원 및 초기화 상태 확인 필요 |
+
+### 커널 초기화 로그
+
+`AppArmor initialized`, `AppArmor Filesystem Enabled`로 정상적인 초기화를 확인할 수 있습니다.
+```bash
+root@qemux86-64:~# journalctl -k | grep -i apparmor
+qemux86-64 kernel: LSM: initializing lsm=capability,landlock,apparmor,integrity
+qemux86-64 kernel: AppArmor: AppArmor initialized
+qemux86-64 kernel: AppArmor: AppArmor Filesystem Enabled
+qemux86-64 kernel: AppArmor: AppArmor sha1 policy hashing enabled
+...
+```
+
+### 패키지 확인
+
+레시피를 통해 패키지가 정상적으로 설치되었는지 확인합니다.
+```bash
+root@qemux86-64:~# command -v apparmor_parser
+/usr/sbin/apparmor_parser
+root@qemux86-64:~# command -v aa-status
+/usr/sbin/aa-status
+root@qemux86-64:~# apparmor_parser --version
+AppArmor parser version 3.1.3
+Copyright (C) 1999-2008 Novell Inc.
+Copyright 2009-2018 Canonical Ltd.
+```
+
+### 서비스 확인
+
+```bash
+root@qemux86-64:~# systemctl status apparmor.service
+* apparmor.service - Load AppArmor profiles
+     Loaded: loaded
+     Active: active
+...
+```
+
+| 상태 | 의미 |
+| --- | --- |
+| `active (exited)` | 일회성 서비스가 정상적으로 작업을 완료한 상태 |
+| `inactive (dead)` | 현재 비활성 상태 |
+| `failed` | 서비스 실행 실패 |
+| `Unit could not be found` | 서비스 유닛이 설치되지 않은 상태 |
+
+서비스 로그도 확인 가능합니다.
+```bash
+root@qemux86-64:~# journalctl -u apparmor.service -b
+qemux86-64 apparmor.systemd[124]: Restarting AppArmor
+qemux86-64 apparmor.systemd[124]: Reloading AppArmor profiles
+qemux86-64 systemd[1]: Finished Load AppArmor profiles.
+```
