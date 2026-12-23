@@ -1,0 +1,188 @@
+---
+title: "AppArmor Commands"
+excerpt: "AppArmor Commands"
+date: "2026-12-23"
+category: sec
+tags: [Access Control, MAC, Linux, AppArmor]
+post_id: "bf0425b4c390a49f971c040a99b6d98d604d43bd48620deb9dcef2d31d729fd6"
+updated: "2026-12-22"
+---
+
+AppArmor는 User Space에서 사용 가능한 명령어를 제공합니다.
+- 여기서는 자주 사용한다고 하는 명령어만 정리해봤습니다.
+- AppArmor `3.xx`대를 기준으로 정리했습니다.
+
+### 상태 확인
+
+| 명령어 | 기능 |
+| --- | --- |
+| `aa-status` | AppArmor 활성화 상태 및 프로파일, 프로세스 상태 확인 |
+| `aa-enabled` | AppArmor 활성화 여부 확인 |
+
+```bash
+# 전체 상태 확인
+$ aa-status
+
+# 로드된 프로파일 개수 확인
+$ aa-status --profiled
+
+# 특정 프로파일 확인
+$ aa-status | grep name
+
+# 활성화 여부 확인
+$ aa-enabled
+```
+
+### 프로파일 모드
+
+| 명령어 | 기능 |
+| --- | --- |
+| `aa-enforce` | Enforce 모드로 변경 |
+| `aa-complain` | Complain 모드로 변경 |
+| `aa-disable` | 프로파일 비활성화 |
+| `aa-audit` | 허용 및 거부 접근에 대한 감사 로그 활성화 |
+
+```bash
+# Enforce 모드로 변경
+$ aa-enforce /etc/apparmor.d/usr.bin.example
+
+# Complain 모드로 변경
+$ aa-complain /etc/apparmor.d/usr.bin.example
+
+# 프로파일 비활성화
+$ aa-disable /etc/apparmor.d/usr.bin.example
+
+# Audit 활성화
+$ aa-audit /etc/apparmor.d/usr.bin.example
+
+# Audit 해제
+$ aa-audit -r /etc/apparmor.d/usr.bin.example
+```
+
+### 프로파일 로드 및 갱신
+
+`apparmor_parser`를 사용해서 프로파일 파싱 및 커널에 전달할 수 있습니다.
+
+| 옵션 | 기능 |
+| --- | --- |
+| `-a` | 새로운 프로파일 로드 |
+| `-r` | 프로파일 교체 및 다시 로드 |
+| `-R` | 커널에서 프로파일 제거 |
+| `-C` | Complain 모드로 로드 |
+| `-Q` | 커널 로드 생략 |
+| `-K` | 캐시 사용 및 생성 생략 |
+| `-T` | 기존 캐시 읽기 생략 |
+| `-W` | 캐시 생성 및 갱신 |
+| `-p` | 전처리된 프로파일 출력 |
+
+```bash
+# 새로운 프로파일 로드
+$ apparmor_parser -a /etc/apparmor.d/usr.bin.example
+
+# 수정된 프로파일 다시 로드
+$ apparmor_parser -r /etc/apparmor.d/usr.bin.example
+
+# 커널에서 프로파일 제거
+$ apparmor_parser -R /etc/apparmor.d/usr.bin.example
+
+# Complain 모드로 프로파일 로드
+$ apparmor_parser -r -C /etc/apparmor.d/usr.bin.example
+
+# 커널에 적용하지 않고 문법 검사
+$ apparmor_parser -Q -K /etc/apparmor.d/usr.bin.example
+
+# 기존 캐시를 무시하고 프로파일 및 캐시 갱신
+$ apparmor_parser -r -T -W /etc/apparmor.d/usr.bin.example
+
+# Include가 처리된 프로파일 내용 확인
+$ apparmor_parser -p /etc/apparmor.d/usr.bin.example
+```
+
+### 프로파일 생성 및 수정
+
+| 명령어 | 기능 |
+| --- | --- |
+| `aa-autodep` | 실행 파일의 의존성을 기반으로 기본 프로파일 생성 |
+| `aa-genprof` | 프로그램의 접근 로그를 기반으로 프로파일 생성 |
+| `aa-logprof` | 접근 로그를 분석하여 기존 프로파일 수정 |
+
+```bash
+# 기본 프로파일 생성
+$ aa-autodep /usr/bin/example
+
+# 프로그램을 테스트하면서 프로파일 생성
+$ aa-genprof /usr/bin/example
+
+# 기본 로그 파일 분석
+$ aa-logprof
+
+# 특정 로그 파일 분석
+$ aa-logprof -f /tmp/apparmor.log
+
+# 별도로 수집된 프로파일 및 로그 분석
+$ aa-logprof -d ./profiles -f ./apparmor.log
+```
+
+### 프로파일 적용
+
+| 명령어 | 기능 |
+| --- | --- |
+| `aa-exec -p` | 지정된 프로파일을 적용하여 프로그램 실행 |
+| `-v` | 상세 실행 정보 출력 |
+| `--` | AppArmor 옵션과 실행 명령어 구분 |
+
+```bash
+# example 프로파일을 적용하여 실행
+$ aa-exec -p example -- /usr/bin/example
+
+# 실행 인자 전달
+$ aa-exec -p example -- /usr/bin/example -v
+```
+- `-p` 옵션에는 파일 경로가 아닌 프로파일 이름을 지정합니다.
+
+### 서비스 관리
+
+| 명령어 | 기능 |
+| --- | --- |
+| `systemctl status apparmor` | 서비스 상태 확인 |
+| `systemctl start apparmor` | 서비스 시작 |
+| `systemctl reload apparmor` | 서비스가 관리하는 프로파일 다시 로드 |
+| `systemctl restart apparmor` | 서비스 재시작 |
+
+```bash
+# AppArmor 서비스 상태 확인
+$ systemctl status apparmor
+
+# 여러 프로파일을 수정한 후 다시 로드
+$ systemctl reload apparmor
+```
+
+### 로그 확인
+
+| 명령어 및 옵션 | 기능 |
+| --- | --- |
+| `journalctl -k` | 커널 로그 확인 |
+| `journalctl -b` | 현재 부팅 이후 로그 확인 |
+| `journalctl -f` | 실시간 로그 확인 |
+| `journalctl -u` | 특정 서비스 로그 확인 |
+| `journalctl --no-pager` | 페이지 구분 없이 로그 출력 |
+
+```bash
+# AppArmor 서비스 로그 확인
+$ journalctl -u apparmor
+
+# AppArmor 관련 커널 로그 확인
+$ journalctl -k | grep 'apparmor='
+
+# 접근 거부 로그 확인
+$ journalctl -k | grep 'apparmor="DENIED"'
+
+# 특정 프로파일 관련 로그 확인
+$ journalctl -k | grep 'profile="example"'
+
+# 실시간 AppArmor 로그 확인
+$ journalctl -k -f | grep --line-buffered 'apparmor='
+
+# 현재 부팅 이후 AppArmor 로그 저장
+$ journalctl -k -b --no-pager | grep 'apparmor=' > /tmp/apparmor.log
+```
