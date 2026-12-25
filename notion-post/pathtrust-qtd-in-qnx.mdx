@@ -1,0 +1,98 @@
+---
+title: "Pathtrust, QTD in QNX"
+excerpt: "Pathtrust & QTD feature in QNX OS"
+date: "2026-12-25"
+category: sec
+tags: [QNX, Pathtrust, QTD]
+post_id: "7d8899e4cd40343380d31d03f4f41a9e77f5ef3d7876b0246d820efb49b406c5"
+updated: "2026-12-25"
+---
+
+# Pathtrust
+
+Pathtrust는 신뢰할 수 없는 바이너리가 실행되거나,<br />공유 라이브러리가 로드되지 않도록 제한하는 QNX의 보안 기능입니다.
+
+취약점에 대한 공격에 당해도, 공격자가 추가적으로 공격할 수 없도록 방지하는 목적으로 사용됩니다.
+- QTD와 함께 운용할 때 파일시스템을 더 안전하게 운용 가능합니다.
+- 활성화 옵션은 `procnto -qt`이지만, 커널에 `-qt` 옵션이 없다면 모두 신뢰 가능하다는 옵션을 활성화할 필요가 있습니다.
+- 신뢰하는 소프트웨어를 `trusted` 파티션으로 배치하여 운용하는 것을 권장합니다.
+
+### secpol 차이
+
+`secpol`은 프로세스별 ‘기능’을 제한하지만,<br />Pathtrust는 신뢰할 수 없는 코드 및 바이너리의 ‘실행’을 막습니다.
+
+### Trusted/Untrusted Filesystem
+
+신뢰된 소프트웨어를 `trusted` 파티션에 두고,<br />쓰기 가능한 영역에 저장되는 데이터는 `untrusted` 파티션으로 두어 운용하는 것을 권장합니다.
+
+IFS는 기본적으로 `trusted`로 동작합니다. (`/proc/boot`)
+- `--qtd`  옵션을 활성화하면 시스템 파티션이 신뢰할 수 있는 파일로 간주됩니다.
+
+# QTD
+
+**QTD**(QNX Trusted Disk)는 디스크에 저장된 데이터에 대한 무결성 및 신뢰성을 검증하는 보안 기능입니다.
+
+Pathtrust는 파일시스템의 신뢰성과 프로세스의 Ability를 기반으로 제어하지만,<br />파일 데이터의 변조까지는 검증하지 않습니다.
+
+QTD는 이러한 부분을 보완하는 역할로,<br />디스크에 저장된 바이너리, 공유 라이브러리, 설정 파일 등이 변조되지 않았는지 검증합니다.
+- `dm-verity`와 유사한 목적을 가지고 있습니다.
+- **Merkle Tree**를 기반으로, `fs-qtd.so`로 기능을 제공합니다.
+
+### Merkle Tree
+
+`dm-verity`의 Hash Tree도 Merkle Tree의 구현 형태 중 하나라고 보면 됩니다.
+- “자료 구조”가 동일하다는 의미입니다.
+
+파일시스템 이미지를 일정 블록으로 나누고,<br />각 블록의 해시를 계산하고 연속적으로 해시를 계산해서 최종적으로 Root Hash를 생성합니다.
+
+![](/assets/7d8899e4cd40343380d31d03f4f41a9e77f5ef3d7876b0246d820efb49b406c5/01c0714039238001e8085906342cedd002f226f4296121b1214ba76c7d19c126.png)
+- 이 구조의 장점은 특정 블록이 변조되면 결과적으로 Root Hash의 값이 일치하지 않기 때문에<br />파일시스템 전체를 매번 검증할 필요 없이, 필요한 블록과 관련 해시 경로를 검증할 수 있다는 점입니다.
+
+## Digital Signature
+
+QTD는 단순히 Merkle Tree만 사용하는 것이 아닌 비대칭 키 기반의 전자 서명으로 메타 데이터를 보호합니다.
+
+이는 Merkle Tree만 사용할 경우, 공격자가 데이터와 해시 테이블을 함께 변경할 수 있다는 문제를 보완합니다.
+
+### QTD Image
+
+QTD는 Root Hash만이 아닌 Superblock을 서명합니다.
+
+`mkqfs`의 문서에서 Superblock의 구조는 `sys/fs_qtd.h`에 정의되어 있다고 명시되어 있습니다.
+```c
+typedef union __attribute__((__packed__)) qtd_superblock_s {
+	struct {
+		uint32_t				magic;								/* magic marker */
+		uint32_t				version;							/* version */
+		uint32_t				flags;								/* flags */
+		uint32_t				blksize;							/* block size */
+		uint32_t				hblksize;							/* hash block size */
+		uint32_t				hashtype;							/* hash type */
+		uint64_t				fssize;								/* total size of inner fs */
+		uint64_t				totalsize;							/* whole image size covered by qtd */
+		uint64_t				offset;								/* where the merkle meta data starts */
+		uint32_t				sigtype;							/* sig type */
+		uint32_t				saltsize;							/* salt size */
+		uint8_t					salt[QTD_SALT_MAX_SIZE];			/* salt */
+		uint64_t				rollback;							/* rollback version */
+		uint32_t				pathtrust;							/* pathtrust trust field (unused) */
+		uint8_t					roothash[QTD_DIGEST_MAX_SIZE];		/* root hash */
+		uint32_t				sigsize;							/* signature size */
+		uint8_t					sig[0];								/* signature */
+	};
+	char						filler[QTD_SUPERBLOCK_SIZE];
+} qtd_superblock_t;
+```
+- 이러한 메타데이터를 서명합니다. (Root Hash 포함)
+
+### 서명 구조
+
+Host에서 QTD 이미지를 생성할 때 서명이 수행됩니다.
+
+빌드 환경에 저장된 키를 사용하여 `mkqfs` 유틸리티에서 Superblock을 서명하고,<br />QTD 이미지에 포함시킵니다.
+
+### 검증 구조
+
+타겟에서 QTD 파티션을 마운트 할 때 서명 검증이 수행됩니다.
+
+검증이 성공적으로 수행되면 Root Hash를 신뢰할 수 있다고 판단하고,<br />Root Hash를 기반으로 Merkle Tree 검증을 수행합니다.
