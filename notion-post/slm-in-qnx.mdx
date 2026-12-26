@@ -1,0 +1,76 @@
+---
+title: "SLM in QNX"
+excerpt: "System Launch and Monitor in QNX OS"
+date: "2026-12-26"
+category: platform
+tags: [QNX]
+post_id: "dd32e89204909b9a84426156e5b16ec96212265d2dcec6b148dae6a886ee6f23"
+updated: "2026-12-26"
+---
+
+SLM(System Launch and Monitor)은 QNX에서 프로세스의 실행 순서와 의존성을 관리하고,<br />비정상 종료된 프로세스를 자동으로 재시작 하는 등의 서비스를 제공하는,<br />Linux의 `systemd`와 같은 역할을 합니다.
+
+Linux의 `systemd`는 시스템 초기화 및 서비스 관리를 전반적으로 관리하는 반면,<br />QNX의 SLM은 좀 더 좁은 개념으로 이해하면 됩니다.
+
+| Type | QNX | Linux |
+| --- | --- | --- |
+| Service Manager | `slm` | `systemd` |
+| Service Command | `slmctl` | `systemctl` |
+| Config | `.xml` | `.service` |
+
+## SLM 특징
+
+타겟 이미지를 다시 빌드하지 않고도 프로세스의 실행 순서와 의존성을 변경할 수 있습니다.
+
+QNX는 IFS(Image Filesystem)에 포함된 부팅 스크립트를 통해 초기 작업을 합니다.<br />이 초기 작업을 변경하려면 부팅 스크립트를 수정하고 IFS를 다시 빌드해야 합니다.
+
+하지만 SLM을 사용하면 프로세스 실행 설정을 XML로 분리하여 관리할 수 있습니다.
+- 최소한의 초기화 작업을 IFS를 통해 실행하고,<br />나머지 서비스에 대한 실행 순서 등을 SLM을 통해 관리하도록 구성할 수 있습니다.
+- SLM XML파일이 IFS 내부에 포함되었다면 설정 변경 시 빌드가 필요합니다.
+
+## SLM 구조
+
+SLM은 XML 설정 파일에 정의된 ‘컴포넌트’를 관리합니다.<br />여기서 ‘컴포넌트’는 SLM이 관리하는 개별 프로세스를 나타내는 단위입니다.
+
+내부적으로 XML의 정보를 사용하여 방향성 비순환 그래프(DAG)를 구성합니다.<br />그리고 SLM은 이 DAG를 사용하여 프로세스 순서를 결정합니다.
+
+자주 사용되는 XML 요소는 다음과 같습니다.
+
+| XML | Description |
+| --- | --- |
+| `SLM:system` | XML 설정 최상위 요소 |
+| `SLM:component` | 컴포넌트 정의 |
+| `SLM:command` | 실행할 프로그램 경로 |
+| `SLM:args` | 프로그램 인자 |
+| `SLM:depend` | 컴포넌트 의존 관계 |
+| `SLM:waitfor` | 프로세스 준비 완료 판단 조건 |
+| `SLM:repair` | 비정상 종료 시 복구 방식 |
+| `SLM:module` | 여러 component를 그룹화 |
+
+- SLM 설정 파일 예시
+	```xml
+	<SLM:system>
+	  <SLM:component name="can_drv">
+	    <SLM:command>/usr/bin/can_drv</SLM:command>
+	    <SLM:args>-b 500000</SLM:args>
+	    <SLM:waitfor wait="pathname">/dev/can0</SLM:waitfor>
+	    <SLM:stop stop="signal">SIGTERM</SLM:stop>
+	  </SLM:component>
+
+	  <SLM:component name="gateway_app">
+	    <SLM:command>/usr/bin/gateway_app</SLM:command>
+	    <SLM:depend>can_drv</SLM:depend>
+	  </SLM:component>
+	</SLM:system>
+	```
+
+## SLM 옵션
+
+slm 바이너리의 주요 실행 옵션입니다.
+
+| Option | Description | Value |
+| --- | --- | --- |
+| `-V` | 로그 활성화 | Error |
+| `-VV` | 더 상세한 로그 출력 | Error |
+| `-v` | `slog2info` 에서 로그 수준 증가 | Warning |
+| `-D mode` | 컴포넌트 디버그 인자 사용 조건 지정 | `cmd` |
