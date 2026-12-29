@@ -1,0 +1,124 @@
+---
+title: "SECCOMP with Android"
+excerpt: "Secure Computing Mode with Android"
+date: "2026-12-29"
+category: sec
+tags: [Linux, AOSP]
+post_id: "38185eebb4ff9e526c04bf9621543fb7ca87526cfb5b47ca285baec470b35a93"
+updated: "2026-12-29"
+---
+
+Secure Computing Mode(**SECCOMP**)는 Linux Kernel 기능으로,<br />어플리케이션에서 System Call에 접근하려는 것을 제한하는 화이트 리스트 기반의 보안 기법입니다.
+
+## 보안 기법
+
+화이트 리스트 기반 보안 기법은 허용된 것 이외의 모든 것을 기본적으로 “**차단**”하는 방식입니다.
+
+| 용어 | 의미 |
+| --- | --- |
+| 화이트 리스트 | 허용된 항목만 명시한 리스트 |
+| 블랙 리스트 | 금지된 항목만 명시한 리스트 |
+
+- 프로세스가 접근하는 시스템 호출은 종류가 방대합니다. (`open`, `read`, `ioctl`, `mount`, …)
+- 블랙 리스트 방식으로 지원한다면 일일히 금지 항목을 지정해야 하고,<br />누락될 경우 보안 위협이 발생한다는 점에서 화이트 리스트 방식을 지원하도록 설계되었습니다.
+
+## AOSP SECCOMP
+
+Android에서 Native Library와 System Call을 사용하는 레벨까지 내려가야 하는 경우가 생깁니다.
+
+이때 다양한 보안 위협으로부터 공격을 막아야 하기 때문에 SECCOMP를 적용할 수 있습니다.
+
+| 보호 범위 | 설명 |
+| --- | --- |
+| 커널 취약점 악용(LPE) 억제 | 악의적 앱이 특정 system call을 통해 커널을 공격하는 행위를 차단 |
+| 샌드박싱 강화 | 앱 프로세스가 Sandbox 너머로 탈출하는 행위를 차단 |
+| Zygote 공격 차단 | Fork되기 전에 시스템 전체에 악영향을 주는 syscall 사용 금지 |
+
+## 적용 원리
+
+SECCOMP이 동작하는 단계
+1. 프로세스 시작
+2. 프레임워크에서 프로세스의 seccomp 정책을 선택
+3. 정책 파일을 BPF(Bytecode)로 변환
+4. 커널의 seccomp subsystem에 필터를 로드
+5. System Call이 필터를 통화
+6. 필터에서 거부 시 프로세스 즉시 종료 (Crash)
+
+이러한 방식으로 SECCOMP 정책에 의해 런타임에 계속해서 감시하고,<br />System Call 사용 시 마다 커널 레벨에서 정책을 검사하는 구조가 된다.
+
+## Android vs Linux
+
+Android와 일반적인 Linux에서의 seccomp는 조금 다르게 사용됩니다.
+
+| **기능** | **Android** | **Linux** |
+| --- | --- | --- |
+| 정책 정의 방식 | 텍스트 기반 `.policy` 파일 | 코드에서 직접 BPF 또는 libseccomp 사용 |
+| 적용 주체 | Zygote / systemserver가 자동 적용 | `prctl` 직접 호출 필요 |
+| 목적 | 앱 샌드박스 강화, 미디어 서버 보호 | 서버 데몬 보호, 컨테이너 샌드박스 강화 |
+
+## Zygote & System Server
+
+### Zygote ?
+
+Android에는 모든 애플리케이션이 파생되는 프로세스인 **Zygote** 프로세스가 존재합니다.
+- 어플리케이션이 공통으로 사용하는 Runtime과 Framework Class가 많은데,<br />실행할 때마다 동일한 데이터를 로딩하는 것은 비효율적입니다.
+- 이러한 부분을 효율적으로 관리하기 위해 사용하는 프로세스가 Zygote입니다.
+
+### Linux 프로세스
+
+일반적인 Linux 환경에서는 부모 프로세스에서 `fork` 호출로 자식 프로세스가 생성됩니다.
+
+생성된 자식 프로세스는 `exec` 호출로 새로운 프로그램이 되는데,<br />이때 기존의 주소를 새 주소로 교체하고, 실행에 필요한 데이터를 로딩합니다.
+
+`fork` 과정에서 COW 방식을 사용하지만, `exec` 호출 이후에 부모 프로세스와 메모리가 분리됩니다.
+- 새로운 프로그램이 생성되는 개념.
+- 프로그램마다 실행 경로와 필요한 System Call이 다르기 때문에<br />개별적으로 SECCOMP 적용이 필요.
+
+### Android 프로세스
+
+Android는 어플리케이션이 공통으로 사용하는 Framework가 많기 때문에<br />매번 `exec`를 통해 로딩하는 것은 비효율적입니다.
+
+따라서 아래와 같은 순서로 프로세스를 생성합니다.
+1. Zygote 프로세스 시작
+2. ART(Android Runtime) 초기화 및 Framework Class 사전 로딩
+3. 어플리케이션 실행 요청 시 Zygote에서 `fork`로 자식 프로세스 생성
+4. 자식 프로세스의 실행 환경 및 보안 설정
+
+`fork` 이후 `exec`를 하지 않기 때문에 COW 방식의 이점을 활용하여<br />Zygote에서 로딩된 부모의 메모리를 자식 프로세스가 공유할 수 있습니다.
+
+Android는 Zygote가 앱을 `fork`하기 전에 SECCOMP 필터를 커널에 설정하기 때문에<br />구조 상 Zygote에서 생성되는 모든 애플리케이션에는 일괄적으로 SECCOMP가 적용이 가능합니다.
+
+### COW
+
+- Copy - On - Write
+
+`fork`로 자식 프로세스를 생성할 때 COW 방식을 사용합니다.
+
+부모 프로세스의 메모리를 즉시 모두 복사하지 않고,<br />부모와 자식 프로세스가 동일한 물리 메모리 페이지를 공유하다가 해당 페이지에 쓰기 작업이 발생하면 복사하는 방식입니다.
+
+이를 통해 Android는 다음과 같은 이점을 얻을 수 있습니다.
+- 애플리케이션 실행 시간 단축
+- 중복되는 메모리 사용량 감소
+- Runtime 및 Framework 초기화 비용 감소
+> 💡 COW는 Linux의 `fork`에서 제공하는 기능으로, Android는 Zygote 구조를 통해 이를 적극적으로 활용합니다.
+
+### System Server ?
+
+System Server는 Android의 핵심 Framework Service들을 모두 실행하고 관리하는 메인 프로세스로,<br />Zygote가 `fork`를 통해 생성하는 첫 자식 프로세스입니다.
+- Activity, Window, Package, Power 등의 모든 기반의 기능을 수행한다.
+
+System Server가 죽으면 Android 전체가 재부팅 될 정도로 핵심 기능입니다.
+
+System Server 구동 과정
+1. `init`에서 Zygote 시작 (ART + Framework 미리 로딩)
+2. Zygote에서 fork 호출
+3. fork된 자식이 System Server 모드로 진입
+4. System Server에서 Android 서비스를 초기화
+
+## SECCOMP 중첩
+
+Android의 특성 상 부모 프로세스에 적용된 SECCOMP가 자식 프로세스에 동일하게 적용됩니다.
+
+만약 부모 프로세스와 자식 프로세스의 SECCOMP을 따로 정의한다면,<br />자식 프로세스의 SECCOMP이 “덮어쓰기”가 되는 것이 아닌 부모 프로세스의 SECCOMP와의 교집합인 정책만 적용됩니다.
+- 부모가 허용해도, 자식이 허용 하지 않으면 금지
+- 자식이 허용해도, 부모가 허용 하지 않으면 금지
