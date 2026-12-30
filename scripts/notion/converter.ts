@@ -309,25 +309,33 @@ function rewriteSyntax(source: string): string {
   const tables = new Map<number, { text: string; end: number }>();
   let parserSource = source;
   let tree = markdownParser.parse(parserSource);
-  // CommonMark HTML table blocks run until a blank line, even after </table>.
-  // Mask the table so that following Markdown is classified at its real offsets.
+  // CommonMark HTML blocks can absorb adjacent tables and code fences.
+  // Mask each complete block so that following Markdown is classified at its real offsets.
   while (true) {
     let mask: Edit | undefined;
     visit(tree, (node) => {
-      if (mask || node.type !== "html" || !/^\s*<table(?=[\s>])/.test(node.value)) return;
+      if (mask || node.type !== "html") return;
+      const opening = /^\s*(<(?:table|callout|details))(?=[\s>])/.exec(node.value);
+      if (!opening) return;
       // A partially consumed list tab can leave virtual spaces in node.value.
       const { start: offset, end } = span(node);
-      const start = source.indexOf("<table", offset);
+      const start = parserSource.indexOf(opening[1], offset);
       if (start < offset || start >= end) return;
       if (!/^[\t ]*$/.test(linePrefix(source, start))) return;
       const tag = readTag(source, start);
       if (!tag) return;
-      const table = readTable(source, tag, newline);
-      tables.set(start, table);
+      let blockEnd: number;
+      if (tag.name === "table") {
+        const table = readTable(source, tag, newline);
+        tables.set(start, table);
+        blockEnd = table.end;
+      } else {
+        blockEnd = readContainer(source, tag, linePrefix(source, start)).end;
+      }
       mask = {
         start,
-        end: table.end,
-        text: source.slice(start, table.end).replace(/[^\r\n]/g, " "),
+        end: blockEnd,
+        text: source.slice(start, blockEnd).replace(/[^\r\n]/g, " "),
       };
     });
     if (!mask) break;
