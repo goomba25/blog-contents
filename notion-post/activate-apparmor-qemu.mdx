@@ -5,7 +5,7 @@ date: "2026-12-22"
 category: sec
 tags: [QEMU, Access Control, MAC, Linux, AppArmor]
 post_id: "d74d1333ab0360a09483a74267dcb821f06c03f7f8dc583791bc196613835c0d"
-updated: "2026-12-22"
+updated: "2026-12-30"
 ---
 
 이전에 AppArmor를 QEMU로 테스트하기 위한 구성을 Yocto Layer 구조로 생성했습니다.
@@ -184,7 +184,7 @@ Y
 
 ### 커널 초기화 로그
 
-`AppArmor initialized`, `AppArmor Filesystem Enabled`로 정상적인 초기화를 확인할 수 있습니다.
+AppArmor의 초기화 상태를 확인할 수 있습니다.
 ```bash
 root@qemux86-64:~# journalctl -k | grep -i apparmor
 qemux86-64 kernel: LSM: initializing lsm=capability,landlock,apparmor,integrity
@@ -193,6 +193,13 @@ qemux86-64 kernel: AppArmor: AppArmor Filesystem Enabled
 qemux86-64 kernel: AppArmor: AppArmor sha1 policy hashing enabled
 ...
 ```
+
+| 로그 | 의미 |
+| --- | --- |
+| `LSM: initializing` | 활성화되는 Linux Security Module 목록 |
+| `AppArmor initialized` | AppArmor 커널 모듈 초기화 완료 |
+| `AppArmor Filesystem Enabled` | AppArmor 정책 관리용 파일시스템 인터페이스 활성화 |
+| `AppArmor sha1 policy hashing enabled` | SHA-1 기반 정책 해시 기능 활성화 |
 
 ### 패키지 확인
 
