@@ -1,0 +1,87 @@
+---
+title: "DAC in QNX"
+excerpt: "DAC in QNX OS"
+date: "2026-12-30"
+category: sec
+tags: [QNX, Access Control, DAC]
+post_id: "f1b0e2dcfd3306b7aee66b666b18a14e0773264bdd7f2c90fea80d788ebe84ba"
+updated: "2026-12-30"
+---
+
+Linux와 QNX 모두 POSIX Permission과 POSIX ACL을 기반으로 DAC를 구현합니다.
+
+권한 설정 방식은 비슷하지만, 권한 검사 및 강제하는 내부 구조가 조금 다릅니다.
+
+| 구분 | Linux | QNX |
+| --- | --- | --- |
+| 권한 검사 | Kernel VFS / Filesystem | Resource Manager |
+| 주요 권한 검사 영역 | Kernel Space | User Space |
+| ACL 저장 | `ext4`, `XFS` 등 | `QNX6` 등 |
+
+## Linux / QNX 비교
+
+가장 큰 차이는 Monolithic Kernel과 Microkernel의 아키텍처입니다.
+
+![](/assets/f1b0e2dcfd3306b7aee66b666b18a14e0773264bdd7f2c90fea80d788ebe84ba/4151090dc73f279210e72009cb24184970ef67447decf45022e493e357812529.png)
+
+### Linux
+
+Linux는 System Call을 통해 프로세스의 리소스 접근 요청을 Kernel에 전달합니다.
+
+Kernel은 내부의 `VFS` 및 파일시스템에서 접근 권한을 검사합니다.
+
+이후 Kernel은 권한 검사 결과에 따라 리소스 접근을 제한합니다.
+
+### QNX
+
+QNX는 IPC 메세지를 통해 프로세스의 리소스 접근 요청을 Resource Manager에 전달합니다.
+
+Resource Manager의 `iofunc` 계열 함수에서 접근 권한을 검사합니다.
+
+이후 Resource Manager는 권한 검사 결과에 따라 리소스 접근을 제한합니다.
+> 💡 결국 Linux는 Kernel Space에서, QNX는 User Space에서 권한 검사 및 접근 제어를 수행합니다.
+
+## QNX 주요 문제
+
+QNX에서 상위 디렉터리에 대한 접근을 제한해도,<br />해당 경로에 등록된 별도의 Resource Manager에 대한 접근까지 제한되는건 아닙니다.
+
+예를 들어 `/dir`의 권한을 제한해도, `/dir/subdir`에 등록된 Resource Manager에 대한 접근이 자동으로 제한되는 건 아닙니다.
+
+이러한 Resource Manager에 대한 접근 자체를 제한하려면 `secpol`과 같은 보안 정책을 사용해야 합니다.
+- Linux는 상위 디렉터리에 경로 탐색 권한인 `x`가 없다면 하위 경로에 접근할 수 없습니다.
+- QNX도 동일한 파일시스템 내에서는 상위 디렉터리의 탐색 권한이 없을 경우 하위 경로에 접근할 수 없습니다.
+
+### 통합 계층
+
+QNX는 하위 경로에 독립적인 Resource Manager가 등록되어 있다면, 상위 디렉터리의 권한과는 별개로 접근이 가능할 수 있습니다.
+
+이는 QNX의 경로 공간이 단순 파일시스템 계층 구조가 아니라, Process Manager에 등록된 여러 Resource Manager의 경로를 통합한 가상 경로 공간이기 때문입니다.
+
+그래서 독립적인 Resource Manager의 권한 설정과 검사 구현, `secpol`을 통한 IPC 채널 접근 제어까지 고려해야 합니다.
+
+### Default ACL 및 상속
+
+Default ACL은 디렉터리에 설정하는 ACL 입니다.
+
+ACL이 적용된 디렉터리의 내부에 새 객체가 생성될 때 접근 권한을 자동으로 상속하기 위해 사용합니다.
+
+Linux는 기본적으로 이러한 상속 과정이 자동이지만, QNX는 기본 제공이 아닙니다.
+- 하위 객체에 따로 ACL을 적용해야 합니다.
+- [Working with Access Control Lists (ACLs)](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.prog/topic/acl.html?utm_source=chatgpt.com)
+
+### ACL 영구 저장
+
+Linux는 ACL 정보를 디스크에 저장합니다. 시스템 재부팅 후에도 설정된 ACL 상태가 유지됩니다.
+
+하지만 QNX는 비영속적이고, 일부 파일시스템에서 영구 저장을 지원합니다.
+
+| QNX 리소스 | ACL 영구 저장 | 설정 방식 |
+| --- | --- | --- |
+| `QNX6` | 지원 | 이미지 생성 또는 런타임 설정 |
+| `QCFS` | 지원 | 이미지 생성 시 설정 |
+| 일반 Resource Manager | 구현에 따라 다름 | 런타임 설정 |
+| ACL 미지원 파일시스템 | 미지원 | 설정 불가 |
+
+- QNX6에서는 `acl=enable` 옵션으로 지원할 수 있습니다.
+- `QCFS`는 읽기 전용이라 이미지 생성 단계에서 ACL을 설정해야 합니다.
+- 결국 QNX는 ACL 적용 시 대상 리소스의 ACL 지원 여부 및 유지 여부를 확인해야 합니다.

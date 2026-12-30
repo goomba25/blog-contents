@@ -1,0 +1,162 @@
+---
+title: "Linux Capability"
+excerpt: "Linux Capability Fundamentals for AppArmor"
+date: "2026-12-30"
+category: sec
+tags: [Linux, Access Control, Capability]
+post_id: "49ba85df79322c4b02bd36dfabb9618a9b146b3a988a2b5d3f786cdbd5520fef"
+updated: "2026-12-30"
+---
+
+기존 Linux는 프로세스의 권한이 일정 수준 이상 필요한 경우 Root 권한을 줘야 했습니다.
+
+**Linux Capability**는 이러한 Root 권한을 여러 개의 독립적인 권한으로 분리하여<br />프로세스에 Root의 모든 권한을 주지 않고 필요한 권한만을 사용할 수 있도록 합니다.
+- 관리자만 할 수 있는 작업 ⇒ **sudo로 실행**
+- 일반 사용자가 할 수 있어야 하지만, 관리자 권한이 필요한 작업 ⇒ **Capability 부여**
+> 💡 현재 확인된 바로는 커널 버전 5.9부터 41개의 Capability가 있다고 합니다.
+
+| Capability | 권한 |
+| --- | --- |
+| `CAP_CHOWN` | 파일 소유자 변경 |
+| `CAP_DAC_OVERRIDE` | DAC 파일 접근 권한 검사 우회 |
+| `CAP_NET_ADMIN` | 네트워크 인터페이스 및 설정 관리 |
+| `CAP_NET_RAW` | Raw Socket 사용 |
+| `CAP_NET_BIND_SERVICE` | 1024번 미만의 포트 바인딩 |
+| `CAP_SYS_ADMIN` | 마운트 등 광범위한 시스템 관리 |
+| `CAP_SYS_PTRACE` | 다른 프로세스 추적 및 검사 |
+| `CAP_SYS_BOOT` | 시스템 재부팅 |
+| `CAP_KILL` | 시그널 전송 시 권한 검사 우회 |
+
+# Capability Set
+
+Linux에서 여러 Capability를 세트로 관리하기 위한 구조입니다.
+
+Capability는 각각 고유한 비트 위치를 가지고, 비트마스크(`Bitmask`)로 관리됩니다.
+
+Capability Set은 관리 대상에 따라 2 가지로 구분할 수 있습니다.
+1. Thread Capability Set
+2. File Capability Set
+
+## Thread Capability Set
+
+Linux에서는 각 스레드가 독립적으로 Capability Set을 관리합니다.
+
+총 5 가지의 Capability Set이 있습니다.
+
+| 식별자 | Capability Set | 설명 |
+| --- | --- | --- |
+| `CapInh` | Inheritable | 프로그램 실행 시 권한 상속에 사용되는 집합 |
+| `CapPrm` | Permitted | Effective로 활성화할 수 있는 권한 집합 |
+| `CapEff` | Effective | 커널의 실제 특권 검사에 사용되는 권한 집합 |
+| `CapBnd` | Bounding | 파일 실행을 통한 권한 획득을 제한하는 집합 |
+| `CapAmb` | Ambient | 비특권 프로그램 실행 시에도 유지되는 권한 집합 |
+
+![](/assets/49ba85df79322c4b02bd36dfabb9618a9b146b3a988a2b5d3f786cdbd5520fef/8436915dddf861c3b98ede984df08274f64fd33cab859b935900a39cd68bfb66.png)
+- Bounding은 다른 Capability Set과 별도의 집합입니다.
+- 이 그림이 정확하지는 않지만, 대략적인 구조 정도로만 보면 됩니다.
+
+간단하게 Bash 프로세스의 Capability Set을 확인할 수 있습니다.
+```shell
+$ grep Cap /proc/$BASHPID/status
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	000001ffffffffff
+CapAmb:	0000000000000000
+```
+
+## File Capability Set
+
+파일에도 Capability를 설정할 수 있고,<br />파일시스템의 확장 속성인 `security.capability`에 저장됩니다.
+
+| 식별자 | Capability Set | 설명 |
+| --- | --- | --- |
+| `p` | Permitted | 파일 실행 시 획득할 수 있는 권한 |
+| `i` | Inheritable | 스레드의 Inheritable과 결합하여 전달할 권한 |
+| `e` | Effective | 획득한 Permitted를 Effective에 활성화하는 플래그 |
+
+- 스레드의 Effective와 달리 **File Effective**는 권한 집합이 아닌 단일 비트 플래그입니다.
+
+테스트 파일 하나에 예시로 File Capability를 확인해볼 수 있습니다.
+```shell
+# File Capability 확인
+$ getcap ./testapp
+
+# File Capability 설정 (CAP_NET_RAW 설정 및 Effective 활성화)
+$ sudo setcap cap_net_raw=ep ./testapp
+
+# File Capability 제거
+$ sudo setcap -r ./testapp
+```
+
+## Capability 전이
+
+프로세스 생성 및 프로그램 실행 과정에서 Capability Set이 상속되거나 변경됩니다.
+
+| 동작 | Capability 변화 |
+| --- | --- |
+| `fork()` | 부모의 Capability Set 복제 |
+| `execve()` | Thread 및 File Capability를 기반으로 재계산 |
+| UID 변경 | Root 및 일반 사용자 전환에 따른 Capability 변경 |
+
+# Capability 관리
+
+| 명령어 | 설명 |
+| --- | --- |
+| `getcap` | 실행 파일의 Capability 확인 |
+| `setcap` | 실행 파일의 Capability 설정 및 제거 |
+| `getpcaps` | 프로세스의 Capability 확인 |
+| `capsh` | Capability 상태 확인 및 비트마스크 해석 |
+
+```shell
+# File Capability 확인
+getcap ./testapp
+
+# File Capability 설정
+sudo setcap cap_net_raw=ep ./testapp
+
+# File Capability 제거
+sudo setcap -r ./testapp
+
+# 프로세스의 Capability 확인
+getpcaps "$BASHPID"
+
+# Capability 비트마스크 해석
+capsh --decode=0000000000002000
+```
+
+## systemd Capability
+
+`systemd`는 서비스 단위로 Capability를 관리할 수 있습니다.
+
+| 설정 | 설명 |
+| --- | --- |
+| `CapabilityBoundingSet` | 서비스가 사용할 수 있는 Capability 범위 제한 |
+| `AmbientCapabilities` | 서비스 실행 시 필요한 Capability 부여 |
+| `NoNewPrivileges` | 프로그램 실행을 통한 새로운 특권 획득 방지 |
+
+- 예시
+	```shell
+	[Service]
+	User=goomba
+	ExecStart=/usr/bin/testapp
+
+	CapabilityBoundingSet=CAP_NET_RAW
+	AmbientCapabilities=CAP_NET_RAW
+	NoNewPrivileges=yes
+	```
+	- CapabilityBoundingSet로 명시된 Capability를 `CapBnd`에 적용 (권한 **제한**)
+	- AmbientCapabilities로 명시된 Capability를 `CapAmb`에 적용 (권한 **부여**)
+
+## Capability & AppArmor
+
+AppArmor는 프로파일을 통해 Capability의 사용을 추가로 제어할 수 있습니다.
+- AppArmor는 Capability를 부여하는 것이 아니라 이미 보유한 Capability의 사용을 제어합니다.
+- AppArmor에서 허용하더라도 스레드의 Effective Set에 해당 Capability가 없다면 관련 특권 작업을 수행할 수 없습니다.
+
+| 조건 | 특권 작업 허용 여부 |
+| --- | --- |
+| Capability 보유 + AppArmor 허용 | 허용 가능 |
+| Capability 보유 + AppArmor 거부 | 거부 |
+| Capability 미보유 + AppArmor 허용 | 거부 |
+
